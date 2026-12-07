@@ -49,16 +49,59 @@ export interface VerifyOptions {
   contractsRepo?: string
 }
 
-function gitShow(repo: string, commit: string, path: string): string | null {
+const MAX_SOURCE_BYTES = 64 * 1024 * 1024
+
+/**
+ * Resolve the commit to its tree object once. Every source is read from
+ * this tree id, and the manifest records the same id, so all comparisons
+ * refer to one immutable object.
+ */
+export function resolveCommitTree(
+  contractsRepo: string,
+  commit: string,
+): string {
   try {
-    return execFileSync('git', ['show', `${commit}:${path}`], {
+    return execFileSync(
+      'git',
+      [
+        'rev-parse',
+        '--verify',
+        '--end-of-options',
+        `${commit}^{commit}^{tree}`,
+      ],
+      {
+        cwd: contractsRepo,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    ).trim()
+  } catch {
+    throw new Error(`Cannot resolve commit ${commit} in ${contractsRepo}`)
+  }
+}
+
+function readTreeBlob(repo: string, tree: string, path: string): Buffer | null {
+  try {
+    return execFileSync('git', ['cat-file', 'blob', `${tree}:${path}`], {
       cwd: repo,
-      encoding: 'utf8',
+      maxBuffer: MAX_SOURCE_BYTES,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
   } catch {
     return null
   }
+}
+
+// Git resolves "./" and "../" in "<tree>:<path>" against the working
+// directory. A source name must name exactly one file of the tree, so such
+// names are refused instead of resolved.
+function isPlainTreePath(path: string): boolean {
+  if (path === '' || path.includes('\0')) {
+    return false
+  }
+  return path
+    .split('/')
+    .every(segment => segment !== '' && segment !== '.' && segment !== '..')
 }
 
 export function cloneContractsRepo(url: string, commit: string): string {
@@ -71,22 +114,44 @@ export function cloneContractsRepo(url: string, commit: string): string {
   return dir
 }
 
+/**
+ * Compare every source that the bundle inlines with the file at the same
+ * path in the commit tree. Libraries such as OpenZeppelin go into the
+ * bytecode the same as the contracts/ sources, so no path is exempt.
+ */
 export function checkSourcesAgainstCommit(
   bundle: Record<string, unknown>,
   contractsRepo: string,
   commit: string,
+  tree: string = resolveCommitTree(contractsRepo, commit),
 ): SourceCheck[] {
-  const input = bundle.input as {
-    sources?: Record<string, { content?: string }>
-  }
-  const sources = input.sources ?? {}
+  const input = bundle.input as { sources?: unknown } | undefined
+  const sources =
+    input !== null &&
+    typeof input === 'object' &&
+    input.sources !== null &&
+    typeof input.sources === 'object'
+      ? (input.sources as Record<string, unknown>)
+      : {}
   const checks: SourceCheck[] = []
   for (const [path, entry] of Object.entries(sources)) {
-    if (!path.startsWith('contracts/')) {
+    const content =
+      entry !== null && typeof entry === 'object'
+        ? (entry as { content?: unknown }).content
+        : undefined
+    if (typeof content !== 'string') {
+      checks.push({ path, match: false, message: 'has no inlined content' })
       continue
     }
-    const want = entry.content ?? ''
-    const got = gitShow(contractsRepo, commit, path)
+    if (!isPlainTreePath(path)) {
+      checks.push({
+        path,
+        match: false,
+        message: 'is not a plain path in the commit tree',
+      })
+      continue
+    }
+    const got = readTreeBlob(contractsRepo, tree, path)
     if (got === null) {
       checks.push({
         path,
@@ -95,7 +160,7 @@ export function checkSourcesAgainstCommit(
       })
       continue
     }
-    const match = got === want
+    const match = got.equals(Buffer.from(content, 'utf8'))
     checks.push({
       path,
       match,
@@ -105,12 +170,22 @@ export function checkSourcesAgainstCommit(
   return checks
 }
 
-function treeSha256(contractsRepo: string, commit: string): string {
-  const tree = execFileSync('git', ['rev-parse', `${commit}^{tree}`], {
-    cwd: contractsRepo,
-    encoding: 'utf8',
-  }).trim()
-  return sha256Hex(tree)
+/**
+ * A proof that compared nothing proves nothing, so an empty source set
+ * fails.
+ */
+export function sourcesMatchCommit(sources: SourceCheck[]): boolean {
+  return sources.length > 0 && sources.every(s => s.match)
+}
+
+// A proof that did not run is not a proof that passed. Only a caller who
+// asked to skip proof A gets a release without one.
+export function proofsAccepted(
+  report: Pick<VerifyReport, 'proofA' | 'proofB'>,
+  allowSkippedProofA: boolean,
+): boolean {
+  const proofA = report.proofA.skipped ? allowSkippedProofA : report.proofA.ok
+  return proofA && report.proofB.ok
 }
 
 function artifactRecordFrom(
@@ -196,11 +271,15 @@ export async function verifyLoadedRelease(options: {
   }
 
   try {
+    const tree =
+      contractsRepo !== undefined
+        ? resolveCommitTree(contractsRepo, commit)
+        : undefined
     const proofASources =
-      skipProofA || contractsRepo === undefined
+      skipProofA || contractsRepo === undefined || tree === undefined
         ? []
-        : checkSourcesAgainstCommit(options.bundle, contractsRepo, commit)
-    const proofAOk = skipProofA ? true : proofASources.every(s => s.match)
+        : checkSourcesAgainstCommit(options.bundle, contractsRepo, commit, tree)
+    const proofAOk = skipProofA ? true : sourcesMatchCommit(proofASources)
 
     let compiled: ReproduceArtifactResult[] = []
     if (options.skipCompile !== true) {
@@ -225,11 +304,6 @@ export async function verifyLoadedRelease(options: {
       ),
     )
 
-    const tree =
-      contractsRepo !== undefined
-        ? treeSha256(contractsRepo, commit)
-        : undefined
-
     const manifest: Manifest = {
       schemaVersion: '1.0',
       releaseId: options.entry.releaseId,
@@ -239,7 +313,7 @@ export async function verifyLoadedRelease(options: {
       source: {
         repository: options.entry.source.repository,
         commit,
-        treeSha256: tree,
+        treeSha256: tree !== undefined ? sha256Hex(tree) : undefined,
       },
       build: {
         kind: 'solc-standard-json',
