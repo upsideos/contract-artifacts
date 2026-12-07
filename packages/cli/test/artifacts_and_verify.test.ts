@@ -21,6 +21,7 @@ import {
 import { verifyLoadedRelease } from '../src/verify'
 import { writeReleaseFiles, writeReleaseIndex } from '../src/pack'
 import { auditRelease } from '../src/audit'
+import { setSolcForTests } from '../src/adapters/evm'
 
 const COMMIT = '45b32eaeea1d96f1f64ef0d74796a5a80ec154ce'
 
@@ -181,7 +182,29 @@ describe('verifyLoadedRelease skipCompile', () => {
 })
 
 describe('generateAbis and audit', () => {
+  afterEach(() => {
+    setSolcForTests(undefined)
+  })
+
   it('writes consumer ABI copies and reports hash drift', async () => {
+    // The audit compiles the release again. The fixture has no real
+    // sources, so the compiler returns the fixture contract.
+    setSolcForTests({
+      compile: () =>
+        JSON.stringify({
+          contracts: {
+            'contracts/AccessControl.sol': {
+              AccessControl: {
+                abi: [{ type: 'function', name: 'admin', inputs: [] }],
+                evm: {
+                  bytecode: { object: '1122' },
+                  deployedBytecode: { object: '3344' },
+                },
+              },
+            },
+          },
+        }),
+    })
     const dir = mkdtempSync(join(tmpdir(), 'aud-'))
     writePackedFixture(dir)
     const entry = getRelease('evm/test/1', dir)
