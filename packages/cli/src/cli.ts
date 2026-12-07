@@ -5,22 +5,28 @@
  * build | verify | pack | audit | generate-abis | typed-abis | verify-onchain
  */
 
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { auditAll, auditRelease } from './audit'
 import { buildRelease } from './build'
-import { defaultReleaseId, findConfigRoot, getRelease } from './config'
+import {
+  defaultReleaseId,
+  findConfigRoot,
+  getRelease,
+  type ReleaseCatalogEntry,
+} from './config'
 import {
   diffGeneratedAbis,
   generateAbis,
   writeGeneratedAbis,
 } from './generate_abis'
 import { generateTypedAbisForRelease } from './typed_abis'
-import { loadJson } from './artifacts'
-import { parseManifest } from './manifest'
+import { loadJson, resolveReleaseDir } from './artifacts'
+import { parseManifest, type Manifest } from './manifest'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { loadReleaseArtifacts, loadVerificationBundle } from './artifacts'
 import { verifyOnchain, verifyOnchainFromUrl } from './verify_onchain'
-import { verifyRelease } from './verify'
+import { compareManifestArtifacts, verifyRelease } from './verify'
 
 export function parseArgs(argv: string[]): {
   command: string
@@ -113,6 +119,38 @@ function printVerify(report: {
   }
 }
 
+// A packed release ships a manifest, and the on-chain check reads the
+// runtime digests from it. A recompile that matches the artifacts proves
+// nothing about that file, so the records must also match the compile.
+function checkCommittedManifest(
+  entry: ReleaseCatalogEntry,
+  compiled: Manifest,
+  skipCompile: boolean,
+): boolean {
+  const releaseDir = resolveReleaseDir(entry)
+  const path =
+    releaseDir === undefined ? undefined : join(releaseDir, 'manifest.json')
+  if (path === undefined || !existsSync(path)) {
+    return true
+  }
+  if (skipCompile) {
+    console.log('Manifest: SKIPPED (nothing was compiled to compare against)')
+    return true
+  }
+  const checks = compareManifestArtifacts(
+    parseManifest(loadJson(path)).artifacts,
+    compiled.artifacts,
+  )
+  const ok = checks.every(check => check.match)
+  console.log(
+    `Manifest: ${ok ? 'PASS' : 'FAIL'} (${checks.filter(c => c.match).length}/${checks.length} runtime records match the compiler output)`,
+  )
+  for (const check of checks.filter(c => !c.match)) {
+    console.log(`  ${check.message}`)
+  }
+  return ok
+}
+
 // A proof that did not run is not a proof that passed. Only a caller who
 // asked for --skip-proof-a gets a release without one.
 function proofAAccepted(
@@ -139,7 +177,7 @@ export async function run(argv: string[]): Promise<number> {
   if (command === 'verify') {
     const releaseId =
       flagString(flags, 'release') ?? defaultReleaseId(configRoot)
-    getRelease(releaseId, configRoot)
+    const entry = getRelease(releaseId, configRoot)
     const report = await verifyRelease({
       releaseId,
       commit: flagString(flags, 'commit'),
@@ -152,10 +190,19 @@ export async function run(argv: string[]): Promise<number> {
         : undefined,
     })
     printVerify(report)
+    const manifestOk = checkCommittedManifest(
+      entry,
+      report.manifest,
+      flags['skip-compile'] === true,
+    )
     if (report.proofA.skipped && flags['skip-proof-a'] !== true) {
       console.error(PROOF_A_MISSING)
     }
-    return proofAAccepted(report.proofA, flags) && report.proofB.ok ? 0 : 1
+    return proofAAccepted(report.proofA, flags) &&
+      report.proofB.ok &&
+      manifestOk
+      ? 0
+      : 1
   }
 
   if (command === 'pack') {

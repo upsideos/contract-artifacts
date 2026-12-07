@@ -113,7 +113,7 @@ function treeSha256(contractsRepo: string, commit: string): string {
   return sha256Hex(tree)
 }
 
-function artifactRecordFrom(
+export function artifactRecordFrom(
   artifact: LoadedArtifact,
   reproduced: ReproduceArtifactResult | undefined,
 ): Manifest['artifacts'][number] {
@@ -142,6 +142,79 @@ function artifactRecordFrom(
     metadataHash: reproduced?.metadataHash ?? extractMetadataHash(runtime),
     reproduced: reproduced?.reproduced ?? false,
   }
+}
+
+export interface ManifestArtifactCheck {
+  name: string
+  match: boolean
+  message: string
+}
+
+/**
+ * Compare the artifact records of a committed manifest with the records
+ * that a compile of its bundle gives. The on-chain check trusts the
+ * runtime digest and the immutable ranges of the manifest, so a record
+ * that the compiler did not give must not pass.
+ */
+export function compareManifestArtifacts(
+  committed: Manifest['artifacts'],
+  compiled: Manifest['artifacts'],
+): ManifestArtifactCheck[] {
+  const checks: ManifestArtifactCheck[] = []
+  for (const want of compiled) {
+    const found = committed.filter(item => item.name === want.name)
+    if (found.length !== 1) {
+      checks.push({
+        name: want.name,
+        match: false,
+        message:
+          found.length === 0
+            ? `${want.name} is not in the manifest`
+            : `${want.name} is in the manifest ${found.length} times`,
+      })
+      continue
+    }
+    const got = found[0]
+    const problems: string[] = []
+    if (want.runtimeCode.length === 0) {
+      problems.push('the compiler output has no runtime code for it')
+    }
+    if (
+      sha256Canonical(got.runtimeCode) !== sha256Canonical(want.runtimeCode)
+    ) {
+      problems.push(
+        'runtime digest, length, or immutable ranges differ from the compiler output',
+      )
+    }
+    if (
+      sha256Canonical(got.creationCode) !== sha256Canonical(want.creationCode)
+    ) {
+      problems.push('creation code digest differs from the compiler output')
+    }
+    if (
+      problems.length === 0 &&
+      sha256Canonical(got) !== sha256Canonical(want)
+    ) {
+      problems.push('record differs from the compiler output')
+    }
+    checks.push({
+      name: want.name,
+      match: problems.length === 0,
+      message:
+        problems.length === 0
+          ? `${want.name}: manifest record matches the compiler output`
+          : `${want.name}: ${problems.join('; ')}`,
+    })
+  }
+  const known = new Set(compiled.map(item => item.name))
+  for (const extra of committed.filter(item => !known.has(item.name))) {
+    checks.push({
+      name: extra.name,
+      match: false,
+      message: `${extra.name} is in the manifest but not in the release config`,
+    })
+  }
+  return checks
 }
 
 export function buildCallSurfaces(

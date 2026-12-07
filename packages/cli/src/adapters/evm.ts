@@ -56,6 +56,17 @@ export async function loadSolc(): Promise<SolcLike> {
   return cachedSolc
 }
 
+// The audit gate is synchronous, and solc compiles synchronously once it
+// is loaded.
+export function loadSolcSync(): SolcLike {
+  if (cachedSolc !== undefined) {
+    return cachedSolc
+  }
+  const mod = require('solc') as { default?: SolcLike } & SolcLike
+  cachedSolc = mod.default ?? mod
+  return cachedSolc
+}
+
 export function setSolcForTests(solc: SolcLike | undefined): void {
   cachedSolc = solc
 }
@@ -145,7 +156,13 @@ export class EvmAdapter implements ChainFamilyAdapter {
   family = 'evm' as const
 
   async reproduce(input: ReproduceInput): Promise<ReproduceArtifactResult[]> {
-    const solc = await loadSolc()
+    return this.reproduceWith(await loadSolc(), input)
+  }
+
+  reproduceWith(
+    solc: SolcLike,
+    input: ReproduceInput,
+  ): ReproduceArtifactResult[] {
     assertSolcVersion(solc, input.compilerLongVersion)
     const raw = solc.compile(JSON.stringify(input.standardJson))
     const output = JSON.parse(raw) as SolcOutput

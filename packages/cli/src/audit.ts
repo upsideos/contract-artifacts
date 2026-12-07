@@ -5,16 +5,18 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadJson, resolveReleaseDir } from './artifacts'
+import { evmAdapter, loadSolcSync } from './adapters/evm'
+import { loadJson, loadReleaseArtifacts, resolveReleaseDir } from './artifacts'
 import {
   findConfigRoot,
   getRelease,
   listReleases,
   type ReleaseCatalogEntry,
 } from './config'
-import { parseManifest, sha256Canonical } from './manifest'
+import { parseManifest, sha256Canonical, type Manifest } from './manifest'
 import { diffGeneratedAbis, generateAbisForRelease } from './generate_abis'
 import { generateTypedAbisForRelease } from './typed_abis'
+import { artifactRecordFrom, compareManifestArtifacts } from './verify'
 
 export interface AuditFinding {
   path: string
@@ -103,6 +105,10 @@ function auditPackedRelease(entry: ReleaseCatalogEntry): AuditFinding[] {
     }
   }
 
+  findings.push(
+    ...auditArtifactRecords(entry, manifest, manifestPath, bundlePath),
+  )
+
   for (const artifact of manifest.artifacts) {
     const abiPath = join(releaseDir, artifact.abi.path)
     if (!existsSync(abiPath)) {
@@ -132,6 +138,69 @@ function auditPackedRelease(entry: ReleaseCatalogEntry): AuditFinding[] {
   }
 
   return findings
+}
+
+// The on-chain check trusts the runtime digest and the immutable ranges of
+// the manifest. All the hashes above still match when only those change,
+// so the bundle is compiled again and each record must be the record that
+// the compiler output gives.
+function auditArtifactRecords(
+  entry: ReleaseCatalogEntry,
+  manifest: Manifest,
+  manifestPath: string,
+  bundlePath: string,
+): AuditFinding[] {
+  if (manifest.build.kind !== 'solc-standard-json') {
+    return [
+      {
+        path: manifestPath,
+        ok: false,
+        message: `no compiler can check the runtime digests of a ${manifest.build.kind} build`,
+      },
+    ]
+  }
+  if (!existsSync(bundlePath)) {
+    return [
+      {
+        path: manifestPath,
+        ok: false,
+        message: 'runtime digests are not checked without the bundle',
+      },
+    ]
+  }
+
+  let compiled: Manifest['artifacts']
+  try {
+    const bundle = loadJson(bundlePath) as Record<string, unknown>
+    const artifacts = loadReleaseArtifacts(entry)
+    const results = evmAdapter.reproduceWith(loadSolcSync(), {
+      standardJson: bundle.input as Record<string, unknown>,
+      compilerLongVersion: String(bundle.solcLongVersion),
+      artifacts,
+    })
+    compiled = artifacts.map(artifact =>
+      artifactRecordFrom(
+        artifact,
+        results.find(result => result.name === artifact.name),
+      ),
+    )
+  } catch (error) {
+    return [
+      {
+        path: bundlePath,
+        ok: false,
+        message: `cannot compile the bundle to check the runtime digests: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      },
+    ]
+  }
+
+  return compareManifestArtifacts(manifest.artifacts, compiled).map(check => ({
+    path: manifestPath,
+    ok: check.match,
+    message: check.message,
+  }))
 }
 
 function auditConsumerCopies(entry: ReleaseCatalogEntry): AuditFinding[] {
