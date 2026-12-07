@@ -23,8 +23,10 @@ npx contract-artifacts verify-onchain \
 ## Recompile and compare
 
 `verify` recompiles the published standard-json input with solc-js and compares
-the result to the published bytecode. This needs no git checkout, because the
-bundle inlines every source.
+the result to the published creation and runtime bytecode. This needs no git
+checkout, because the bundle inlines every source. An artifact without
+`deployedBytecode` does not pass, and `verify-onchain` refuses a manifest record
+that does not have `reproduced: true`.
 
 ```bash
 npx contract-artifacts verify --release <id>

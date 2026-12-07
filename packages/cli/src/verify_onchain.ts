@@ -33,9 +33,33 @@ export async function hashMaskedRuntime(
   return sha256Hex(hexToUint8Array(masked))
 }
 
+/**
+ * Only a record whose runtime was compared with a compile of the release
+ * sources describes the audited runtime. An unreproduced record can hold
+ * the creation-code digest, and an address can hold creation code as its
+ * runtime, so a match on such a record proves nothing.
+ */
+export function assertAuditedRuntime(
+  expected: Manifest['artifacts'][number],
+): void {
+  if (!expected.reproduced) {
+    throw new Error(
+      `${expected.name}: the manifest does not record a reproduced runtime, ` +
+        'so it cannot be compared with on-chain code',
+    )
+  }
+  if (expected.runtimeCode.sha256 === expected.creationCode.sha256) {
+    throw new Error(
+      `${expected.name}: the manifest runtime digest is the creation code ` +
+        'digest, so it cannot be compared with on-chain code',
+    )
+  }
+}
+
 export async function verifyDeployedBytecode(
   input: OnchainCheckInput,
 ): Promise<OnchainCheckResult> {
+  assertAuditedRuntime(input.expected)
   const actual = await hashMaskedRuntime(
     input.runtimeHex,
     input.expected.runtimeCode.immutableReferences,
@@ -117,6 +141,7 @@ export async function verifyOnchain(options: {
       `Contract ${options.contractName} is not in release ${options.manifest.releaseId}`,
     )
   }
+  assertAuditedRuntime(expected)
   const runtime = await ethGetCode(options.rpcUrl, options.address)
   return verifyDeployedBytecode({ runtimeHex: runtime, expected })
 }

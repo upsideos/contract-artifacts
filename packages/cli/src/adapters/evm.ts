@@ -9,6 +9,7 @@ import {
   sha256HexBytes,
   sha256MaskedRuntime,
 } from '../manifest'
+import { assertAuditedRuntime } from '../verify_onchain'
 import type {
   ArtifactInput,
   ChainFamilyAdapter,
@@ -114,16 +115,21 @@ export function compareArtifact(
     ? toHex(artifact.deployedBytecode)
     : undefined
 
-  let reproduced = normalizeHex(creation) === normalizeHex(expectedCreation)
+  // The on-chain check compares eth_getCode with the runtime, and creation
+  // code is a valid runtime too. A creation-code match alone does not prove
+  // which runtime the release ships.
+  let reproduced = false
   let message: string | undefined
-  if (!reproduced) {
+  if (normalizeHex(creation) !== normalizeHex(expectedCreation)) {
     message = `creation bytecode mismatch (expected ${expectedCreation.length} hex chars, got ${creation.length})`
-  } else if (
-    expectedRuntime !== undefined &&
-    normalizeHex(runtime) !== normalizeHex(expectedRuntime)
-  ) {
-    reproduced = false
+  } else if (expectedRuntime === undefined) {
+    message = 'artifact has no deployedBytecode to compare the runtime with'
+  } else if (normalizeHex(runtime) !== normalizeHex(expectedRuntime)) {
     message = `runtime bytecode mismatch (expected ${expectedRuntime.length} hex chars, got ${runtime.length})`
+  } else if (normalizeHex(runtime) === '') {
+    message = 'compiler output has no runtime bytecode'
+  } else {
+    reproduced = true
   }
 
   return {
@@ -177,6 +183,7 @@ export class EvmAdapter implements ChainFamilyAdapter {
   }
 
   verifyDeployed(input: VerifyDeployedInput): VerifyDeployedResult {
+    assertAuditedRuntime(input.expected)
     const actual = sha256MaskedRuntime(
       input.runtimeHex,
       input.expected.runtimeCode.immutableReferences,

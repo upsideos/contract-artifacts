@@ -17,6 +17,7 @@ import {
 import { basename, dirname, join, relative } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
 import { loadArtifactFile, type LoadedArtifact } from './artifacts'
+import { normalizeHex } from './manifest'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { verifyLoadedRelease } from './verify'
 
@@ -245,6 +246,33 @@ export async function buildRelease(options: BuildOptions): Promise<{
   const configRoot = options.configRoot ?? findConfigRoot()
   const entry = getRelease(options.releaseId, configRoot)
   const bundle = selectVerificationBundle(options.artifactsDir)
+
+  const simplifiedByName = new Map<string, Record<string, unknown>>()
+  for (const name of entry.artifacts) {
+    const path = findNamedArtifact(options.artifactsDir, name)
+    if (path === undefined) {
+      throw new Error(`Hardhat artifact for ${name} is missing`)
+    }
+    simplifiedByName.set(
+      name,
+      convertHardhatArtifact(
+        JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
+      ),
+    )
+  }
+  const missing = [...simplifiedByName.entries()]
+    .filter(([, simplified]) => {
+      const deployed = simplified.deployedBytecode
+      return typeof deployed !== 'string' || normalizeHex(deployed) === ''
+    })
+    .map(([name]) => name)
+  if (missing.length > 0) {
+    throw new Error(
+      `These Hardhat artifacts have no deployedBytecode, so the release has ` +
+        `no runtime to record: ${missing.join(', ')}`,
+    )
+  }
+
   mkdirSync(options.outDir, { recursive: true })
   writeFileSync(
     join(options.outDir, 'verification-source-codes.json'),
@@ -253,14 +281,7 @@ export async function buildRelease(options: BuildOptions): Promise<{
   )
 
   const converted: LoadedArtifact[] = []
-  for (const name of entry.artifacts) {
-    const path = findNamedArtifact(options.artifactsDir, name)
-    if (path === undefined) {
-      throw new Error(`Hardhat artifact for ${name} is missing`)
-    }
-    const simplified = convertHardhatArtifact(
-      JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
-    )
+  for (const [name, simplified] of simplifiedByName) {
     const dest = join(options.outDir, 'artifacts', `${name}.json`)
     mkdirSync(dirname(dest), { recursive: true })
     writeFileSync(dest, JSON.stringify(simplified), 'utf8')

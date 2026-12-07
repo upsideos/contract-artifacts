@@ -20,7 +20,7 @@ import { parseManifest } from './manifest'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { loadReleaseArtifacts, loadVerificationBundle } from './artifacts'
 import { verifyOnchain, verifyOnchainFromUrl } from './verify_onchain'
-import { verifyRelease } from './verify'
+import { verifyLoadedRelease, verifyRelease } from './verify'
 
 export function parseArgs(argv: string[]): {
   command: string
@@ -64,7 +64,7 @@ function flagString(
 function usage(): string {
   return `Usage:
   contract-artifacts build --release <id> --artifacts-dir <path> --out-dir <path>
-  contract-artifacts verify --release <id> [--commit <sha>] [--contracts-repo <path>] [--skip-compile] [--skip-proof-a] [--allow-unreproduced <name>]
+  contract-artifacts verify --release <id> [--commit <sha>] [--contracts-repo <path>] [--skip-proof-a] [--allow-unreproduced <name>]
   contract-artifacts pack --release <id> --out-dir <path> [--skip-compile]
   contract-artifacts audit [--release <id>]
   contract-artifacts generate-abis --release <id> [--write]
@@ -87,6 +87,7 @@ function printVerify(report: {
   }
   proofB: {
     ok: boolean
+    skipped: boolean
     artifacts: Array<{ name: string; reproduced: boolean; message?: string }>
   }
 }): void {
@@ -103,7 +104,9 @@ function printVerify(report: {
   for (const source of report.proofA.sources.filter(s => !s.match)) {
     console.log(`  ${source.path}: ${source.message}`)
   }
-  if (report.proofB.artifacts.length > 0) {
+  if (report.proofB.skipped) {
+    console.log('Proof B: SKIPPED (--skip-compile)')
+  } else if (report.proofB.artifacts.length > 0) {
     console.log(
       `Proof B: ${report.proofB.ok ? 'PASS' : 'FAIL'} (${report.proofB.artifacts.filter(a => a.reproduced).length}/${report.proofB.artifacts.length} artifacts)`,
     )
@@ -125,6 +128,13 @@ function proofAAccepted(
 const PROOF_A_MISSING =
   'The sources were not compared against the pinned commit. Pass ' +
   '--contracts-repo <path>, or --skip-proof-a to accept the release without it.'
+
+// pack and build record the skipped compile as reproduced: false in the
+// manifest, and the on-chain check refuses that record. verify reports only
+// an exit code, so a skipped compile must not read as a pass.
+const PROOF_B_MISSING =
+  'The bytecode was not compared with a compile of the sources, so the ' +
+  'release is not verified. Run verify without --skip-compile.'
 
 export async function run(argv: string[]): Promise<number> {
   const { command, flags } = parseArgs(argv)
@@ -155,7 +165,14 @@ export async function run(argv: string[]): Promise<number> {
     if (report.proofA.skipped && flags['skip-proof-a'] !== true) {
       console.error(PROOF_A_MISSING)
     }
-    return proofAAccepted(report.proofA, flags) && report.proofB.ok ? 0 : 1
+    if (report.proofB.skipped) {
+      console.error(PROOF_B_MISSING)
+    }
+    return proofAAccepted(report.proofA, flags) &&
+      !report.proofB.skipped &&
+      report.proofB.ok
+      ? 0
+      : 1
   }
 
   if (command === 'pack') {
@@ -166,10 +183,13 @@ export async function run(argv: string[]): Promise<number> {
       return 1
     }
     const entry = getRelease(releaseId, configRoot)
-    const report = await verifyRelease({
-      releaseId,
+    const artifacts = loadReleaseArtifacts(entry)
+    const bundle = loadVerificationBundle(entry)
+    const report = await verifyLoadedRelease({
+      entry,
+      artifacts,
+      bundle,
       commit: flagString(flags, 'commit'),
-      configRoot,
       skipCompile: flags['skip-compile'] === true,
       skipProofA: flags['skip-proof-a'] === true,
       contractsRepo: flagString(flags, 'contracts-repo'),
@@ -186,8 +206,7 @@ export async function run(argv: string[]): Promise<number> {
       )
       return 1
     }
-    const artifacts = loadReleaseArtifacts(entry)
-    writeReleaseFiles(outDir, report, artifacts, loadVerificationBundle(entry))
+    writeReleaseFiles(outDir, report, artifacts, bundle)
     writeReleaseIndex(outDir, entry.artifacts)
     console.log(`Wrote release to ${outDir}`)
     return 0

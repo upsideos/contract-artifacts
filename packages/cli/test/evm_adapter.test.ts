@@ -10,10 +10,11 @@ const artifact: ArtifactInput = {
   fullyQualifiedName: 'contracts/AccessControl.sol:AccessControl',
   abi: [],
   bytecode: '0x1122',
+  deployedBytecode: '0x3344',
 }
 
 describe('compareArtifact', () => {
-  it('marks a creation-code match as reproduced', () => {
+  it('marks a creation and runtime match as reproduced', () => {
     const result = compareArtifact(artifact, {
       evm: {
         bytecode: { object: '1122' },
@@ -23,7 +24,6 @@ describe('compareArtifact', () => {
     expect(result.reproduced).toBe(true)
     expect(result.creationCode).toBe('0x1122')
   })
-
   it('detects a creation mismatch', () => {
     const result = compareArtifact(artifact, {
       evm: { bytecode: { object: 'ffff' } },
@@ -94,7 +94,12 @@ describe('EvmAdapter.reproduce', () => {
         JSON.stringify({
           contracts: {
             'contracts/AccessControl.sol': {
-              AccessControl: { evm: { bytecode: { object: '1122' } } },
+              AccessControl: {
+                evm: {
+                  bytecode: { object: '1122' },
+                  deployedBytecode: { object: '3344' },
+                },
+              },
             },
           },
         }),
@@ -127,7 +132,12 @@ describe('EvmAdapter.reproduce', () => {
         JSON.stringify({
           contracts: {
             'contracts/AccessControl.sol': {
-              AccessControl: { evm: { bytecode: { object: '1122' } } },
+              AccessControl: {
+                evm: {
+                  bytecode: { object: '1122' },
+                  deployedBytecode: { object: '3344' },
+                },
+              },
             },
           },
         }),
