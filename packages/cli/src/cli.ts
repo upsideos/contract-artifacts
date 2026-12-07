@@ -20,7 +20,7 @@ import { parseManifest } from './manifest'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { loadReleaseArtifacts, loadVerificationBundle } from './artifacts'
 import { verifyOnchain, verifyOnchainFromUrl } from './verify_onchain'
-import { verifyRelease } from './verify'
+import { proofsAccepted, verifyLoadedRelease, verifyRelease } from './verify'
 
 export function parseArgs(argv: string[]): {
   command: string
@@ -100,6 +100,9 @@ function printVerify(report: {
       `Proof A: ${report.proofA.ok ? 'PASS' : 'FAIL'} (${report.proofA.sources.filter(s => s.match).length}/${report.proofA.sources.length} sources)`,
     )
   }
+  if (!report.proofA.skipped && report.proofA.sources.length === 0) {
+    console.log('  the bundle inlines no sources to compare')
+  }
   for (const source of report.proofA.sources.filter(s => !s.match)) {
     console.log(`  ${source.path}: ${source.message}`)
   }
@@ -111,15 +114,6 @@ function printVerify(report: {
       console.log(`  ${artifact.name}: ${artifact.message ?? 'mismatch'}`)
     }
   }
-}
-
-// A proof that did not run is not a proof that passed. Only a caller who
-// asked for --skip-proof-a gets a release without one.
-function proofAAccepted(
-  proofA: { ok: boolean; skipped: boolean },
-  flags: Record<string, string | boolean | string[]>,
-): boolean {
-  return proofA.skipped ? flags['skip-proof-a'] === true : proofA.ok
 }
 
 const PROOF_A_MISSING =
@@ -155,7 +149,7 @@ export async function run(argv: string[]): Promise<number> {
     if (report.proofA.skipped && flags['skip-proof-a'] !== true) {
       console.error(PROOF_A_MISSING)
     }
-    return proofAAccepted(report.proofA, flags) && report.proofB.ok ? 0 : 1
+    return proofsAccepted(report, flags['skip-proof-a'] === true) ? 0 : 1
   }
 
   if (command === 'pack') {
@@ -166,10 +160,15 @@ export async function run(argv: string[]): Promise<number> {
       return 1
     }
     const entry = getRelease(releaseId, configRoot)
-    const report = await verifyRelease({
-      releaseId,
+    // Load the release once. The files written below are the objects the
+    // proofs checked, not a second read of the release directory.
+    const artifacts = loadReleaseArtifacts(entry)
+    const bundle = loadVerificationBundle(entry)
+    const report = await verifyLoadedRelease({
+      entry,
+      artifacts,
+      bundle,
       commit: flagString(flags, 'commit'),
-      configRoot,
       skipCompile: flags['skip-compile'] === true,
       skipProofA: flags['skip-proof-a'] === true,
       contractsRepo: flagString(flags, 'contracts-repo'),
@@ -177,7 +176,7 @@ export async function run(argv: string[]): Promise<number> {
         ? flags['allow-unreproduced']
         : undefined,
     })
-    if (!proofAAccepted(report.proofA, flags) || !report.proofB.ok) {
+    if (!proofsAccepted(report, flags['skip-proof-a'] === true)) {
       printVerify(report)
       console.error(
         report.proofA.skipped
@@ -186,8 +185,7 @@ export async function run(argv: string[]): Promise<number> {
       )
       return 1
     }
-    const artifacts = loadReleaseArtifacts(entry)
-    writeReleaseFiles(outDir, report, artifacts, loadVerificationBundle(entry))
+    writeReleaseFiles(outDir, report, artifacts, bundle)
     writeReleaseIndex(outDir, entry.artifacts)
     console.log(`Wrote release to ${outDir}`)
     return 0
@@ -218,12 +216,17 @@ export async function run(argv: string[]): Promise<number> {
         ? flags['allow-unreproduced']
         : undefined,
     })
-    if (result.proofASkipped && flags['skip-proof-a'] !== true) {
-      console.error(`Refusing the release: ${PROOF_A_MISSING}`)
+    if (!result.written) {
+      printVerify(result.report)
+      console.error(
+        result.proofASkipped
+          ? `Refusing the release: ${PROOF_A_MISSING}`
+          : 'Refusing the release: proofs failed',
+      )
       return 1
     }
     console.log(`Wrote release to ${result.outDir}`)
-    return result.reproduced ? 0 : 1
+    return 0
   }
 
   if (command === 'audit') {

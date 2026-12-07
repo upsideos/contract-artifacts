@@ -31,7 +31,11 @@ npx contract-artifacts verify --release <id>
 ```
 
 Point `--contracts-repo` at a checkout to also compare each inlined source
-against the commit recorded in the manifest. Without a checkout that
+against the commit recorded in the manifest. The comparison includes every
+source in the bundle, also libraries such as `@openzeppelin/...`. Each one must
+be a file at the same path in the commit tree and have the same bytes. A source
+that is missing from the commit, or a bundle with no sources, fails the proof.
+`build` and `pack` write no release files when a proof fails. Without a checkout that
 comparison cannot run: `verify` then reports `Proof A: SKIPPED` and exits
 non-zero, because a proof that did not run is not a proof that passed. Add
 `--skip-proof-a` to accept a release on the recompile alone.

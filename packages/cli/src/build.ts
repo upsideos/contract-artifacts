@@ -6,19 +6,16 @@
  * convert artifacts, and merge call-surface ABIs.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
-import { loadArtifactFile, type LoadedArtifact } from './artifacts'
+import { artifactFromRaw, type LoadedArtifact } from './artifacts'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
-import { verifyLoadedRelease } from './verify'
+import {
+  proofsAccepted,
+  verifyLoadedRelease,
+  type VerifyReport,
+} from './verify'
 
 export const FILTERED_SOURCE_PREFIXES = [
   'mocks/',
@@ -241,16 +238,12 @@ export async function buildRelease(options: BuildOptions): Promise<{
   outDir: string
   reproduced: boolean
   proofASkipped: boolean
+  written: boolean
+  report: VerifyReport
 }> {
   const configRoot = options.configRoot ?? findConfigRoot()
   const entry = getRelease(options.releaseId, configRoot)
   const bundle = selectVerificationBundle(options.artifactsDir)
-  mkdirSync(options.outDir, { recursive: true })
-  writeFileSync(
-    join(options.outDir, 'verification-source-codes.json'),
-    JSON.stringify(bundle),
-    'utf8',
-  )
 
   const converted: LoadedArtifact[] = []
   for (const name of entry.artifacts) {
@@ -261,12 +254,17 @@ export async function buildRelease(options: BuildOptions): Promise<{
     const simplified = convertHardhatArtifact(
       JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
     )
-    const dest = join(options.outDir, 'artifacts', `${name}.json`)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, JSON.stringify(simplified), 'utf8')
-    converted.push(loadArtifactFile(dest, name))
+    converted.push(
+      artifactFromRaw(
+        simplified,
+        name,
+        join(options.outDir, 'artifacts', `${name}.json`),
+      ),
+    )
   }
 
+  // The release files are written from the same bundle and artifacts that
+  // the proofs checked, and only after both proofs are accepted.
   const report = await verifyLoadedRelease({
     entry,
     artifacts: converted,
@@ -278,11 +276,16 @@ export async function buildRelease(options: BuildOptions): Promise<{
     allowUnreproduced: options.allowUnreproduced,
   })
 
-  writeReleaseFiles(options.outDir, report, converted, bundle)
-  writeReleaseIndex(options.outDir, entry.artifacts)
+  const written = proofsAccepted(report, options.skipProofA === true)
+  if (written) {
+    writeReleaseFiles(options.outDir, report, converted, bundle)
+    writeReleaseIndex(options.outDir, entry.artifacts)
+  }
   return {
     outDir: options.outDir,
     reproduced: report.proofA.ok && report.proofB.ok,
     proofASkipped: report.proofA.skipped,
+    written,
+    report,
   }
 }
