@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { evmAdapter } from './adapters/evm'
-import type { ReproduceArtifactResult } from './adapters/types'
+import type { ArtifactInput, ReproduceArtifactResult } from './adapters/types'
 import {
   loadReleaseArtifacts,
   loadVerificationBundle,
@@ -18,6 +18,7 @@ import { mergeAbis, type AbiEntry } from './abi_merge'
 import {
   extractMetadataHash,
   hexToBytes,
+  normalizeHex,
   sha256Canonical,
   sha256Hex,
   sha256HexBytes,
@@ -35,7 +36,11 @@ export interface VerifyReport {
   releaseId: string
   commit: string
   proofA: { ok: boolean; skipped: boolean; sources: SourceCheck[] }
-  proofB: { ok: boolean; artifacts: ReproduceArtifactResult[] }
+  proofB: {
+    ok: boolean
+    skipped: boolean
+    artifacts: ReproduceArtifactResult[]
+  }
   manifest: Manifest
 }
 
@@ -113,13 +118,35 @@ function treeSha256(contractsRepo: string, commit: string): string {
   return sha256Hex(tree)
 }
 
+/**
+ * The runtime digest is what the on-chain check compares eth_getCode with.
+ * Creation code is a valid runtime too, so it must never stand in for the
+ * deployed bytecode.
+ */
+export function assertDeployedBytecode(artifacts: ArtifactInput[]): void {
+  const missing = artifacts
+    .filter(
+      artifact =>
+        artifact.deployedBytecode === undefined ||
+        normalizeHex(artifact.deployedBytecode) === '',
+    )
+    .map(artifact => artifact.name)
+  if (missing.length > 0) {
+    throw new Error(
+      `These artifacts have no deployedBytecode, so the release has no ` +
+        `runtime to record: ${missing.join(', ')}`,
+    )
+  }
+}
+
 function artifactRecordFrom(
   artifact: LoadedArtifact,
-  reproduced: ReproduceArtifactResult | undefined,
+  compiled: ReproduceArtifactResult | undefined,
 ): Manifest['artifacts'][number] {
+  assertDeployedBytecode([artifact])
+  const reproduced = compiled?.reproduced === true ? compiled : undefined
   const creation = reproduced?.creationCode ?? artifact.bytecode
-  const runtime =
-    reproduced?.runtimeCode ?? artifact.deployedBytecode ?? artifact.bytecode
+  const runtime = reproduced?.runtimeCode ?? artifact.deployedBytecode ?? ''
   const refs =
     reproduced?.immutableReferences ?? artifact.immutableReferences ?? {}
   return {
@@ -140,7 +167,7 @@ function artifactRecordFrom(
       immutableReferences: refs,
     },
     metadataHash: reproduced?.metadataHash ?? extractMetadataHash(runtime),
-    reproduced: reproduced?.reproduced ?? false,
+    reproduced: reproduced !== undefined,
   }
 }
 
@@ -180,6 +207,7 @@ export async function verifyLoadedRelease(options: {
   allowUnreproduced?: string[]
   contractsRepo?: string
 }): Promise<VerifyReport> {
+  assertDeployedBytecode(options.artifacts)
   const commit = options.commit ?? options.entry.source.commit
   const repository = options.entry.source.repository
   let contractsRepo = options.contractsRepo
@@ -257,7 +285,11 @@ export async function verifyLoadedRelease(options: {
       releaseId: options.entry.releaseId,
       commit,
       proofA: { ok: proofAOk, skipped: skipProofA, sources: proofASources },
-      proofB: { ok: proofBOk, artifacts: compiled },
+      proofB: {
+        ok: proofBOk,
+        skipped: options.skipCompile === true,
+        artifacts: compiled,
+      },
       manifest,
     }
   } finally {

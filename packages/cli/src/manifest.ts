@@ -13,6 +13,7 @@ import {
   maskImmutableRanges,
   normalizeHex,
   stripHexPrefix,
+  uint8ToHex,
 } from './canonical'
 
 export {
@@ -21,6 +22,7 @@ export {
   maskImmutableRanges,
   normalizeHex,
   stripHexPrefix,
+  uint8ToHex,
 }
 
 export const SCHEMA_VERSION = '1.0'

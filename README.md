@@ -91,11 +91,22 @@ UpsideosEvmRwaArtifacts.verification_source_codes_path('v5')
 Constructor-set immutables, such as the trusted forwarder address, differ per
 deployment. Zero those ranges before you hash.
 
+Use only a manifest record that has `reproduced: true`. Only that record holds
+a runtime digest that was compared with a compile of the sources. Creation code
+is also valid runtime code, so do not accept a record whose runtime digest is
+the same as its creation digest.
+
 ```js
 const manifest = require('@upsideos/evm-rwa-artifacts/v5/manifest.json')
 
 async function check(rpcUrl, address, name) {
   const expected = manifest.artifacts.find(a => a.name === name)
+  if (
+    !expected.reproduced ||
+    expected.runtimeCode.sha256 === expected.creationCode.sha256
+  ) {
+    throw new Error(`${name} has no reproduced runtime digest`)
+  }
   const body = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -144,7 +155,8 @@ npx @upsideos/contract-artifacts-cli verify-onchain \
 2. Check its canonical SHA-256 against `build.standardJson.sha256` in the
    manifest.
 3. Compile with the `solcLongVersion` from the bundle.
-4. Compare the creation bytecode to `artifacts/<Name>.json`.
+4. Compare the creation bytecode to `bytecode` and the runtime bytecode to
+   `deployedBytecode` in `artifacts/<Name>.json`.
 
 The bundle inlines every source, so this needs no git checkout and no Hardhat.
 `npx @upsideos/contract-artifacts-cli verify --release <id>` runs it for you.
