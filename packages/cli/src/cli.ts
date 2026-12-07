@@ -20,7 +20,7 @@ import { parseManifest } from './manifest'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { loadReleaseArtifacts, loadVerificationBundle } from './artifacts'
 import { verifyOnchain, verifyOnchainFromUrl } from './verify_onchain'
-import { verifyRelease } from './verify'
+import { verifyLoadedRelease, verifyRelease } from './verify'
 
 export function parseArgs(argv: string[]): {
   command: string
@@ -166,10 +166,15 @@ export async function run(argv: string[]): Promise<number> {
       return 1
     }
     const entry = getRelease(releaseId, configRoot)
-    const report = await verifyRelease({
-      releaseId,
+    // The files are read once. What goes out is what the proofs compared,
+    // not a second read that could differ from it.
+    const artifacts = loadReleaseArtifacts(entry)
+    const bundle = loadVerificationBundle(entry)
+    const report = await verifyLoadedRelease({
+      entry,
+      artifacts,
+      bundle,
       commit: flagString(flags, 'commit'),
-      configRoot,
       skipCompile: flags['skip-compile'] === true,
       skipProofA: flags['skip-proof-a'] === true,
       contractsRepo: flagString(flags, 'contracts-repo'),
@@ -186,8 +191,7 @@ export async function run(argv: string[]): Promise<number> {
       )
       return 1
     }
-    const artifacts = loadReleaseArtifacts(entry)
-    writeReleaseFiles(outDir, report, artifacts, loadVerificationBundle(entry))
+    writeReleaseFiles(outDir, report, artifacts, bundle)
     writeReleaseIndex(outDir, entry.artifacts)
     console.log(`Wrote release to ${outDir}`)
     return 0
