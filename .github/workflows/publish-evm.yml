@@ -40,8 +40,13 @@ jobs:
         working-directory: packages/cli
         run: npm ci
 
+      # The audit compiles each release again and compares its bytecode and
+      # ABIs with the compiler output. solc holds a whole compilation in
+      # memory.
       - name: Re-verify packed releases
         working-directory: packages/cli
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
         run: npx tsx src/cli.ts audit --config-root ../..
 
       - name: Determine version and dist-tag
