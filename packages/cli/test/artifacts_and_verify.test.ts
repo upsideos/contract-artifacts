@@ -23,6 +23,8 @@ import { writeReleaseFiles, writeReleaseIndex } from '../src/pack'
 import { auditRelease } from '../src/audit'
 
 const COMMIT = '45b32eaeea1d96f1f64ef0d74796a5a80ec154ce'
+const SOURCE =
+  'pragma solidity ^0.8.0;\ncontract AccessControl {\n    function admin() external {}\n}\n'
 
 function writePackedFixture(dir: string): void {
   writeFileSync(
@@ -81,9 +83,13 @@ function writePackedFixture(dir: string): void {
     input: {
       language: 'Solidity',
       sources: {
-        'contracts/AccessControl.sol': { content: 'pragma solidity ^0.8.0;' },
+        'contracts/AccessControl.sol': { content: SOURCE },
       },
-      settings: {},
+      settings: {
+        outputSelection: {
+          '*': { '*': ['abi', 'evm.bytecode', 'evm.deployedBytecode'] },
+        },
+      },
     },
   }
   writeFileSync(
@@ -125,10 +131,7 @@ describe('verifyLoadedRelease skipCompile', () => {
       stdio: 'pipe',
     })
     mkdirSync(join(repo, 'contracts'), { recursive: true })
-    writeFileSync(
-      join(repo, 'contracts', 'AccessControl.sol'),
-      'pragma solidity ^0.8.0;',
-    )
+    writeFileSync(join(repo, 'contracts', 'AccessControl.sol'), SOURCE)
     execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' })
     execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'pipe' })
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -200,10 +203,7 @@ describe('generateAbis and audit', () => {
       stdio: 'pipe',
     })
     mkdirSync(join(repo, 'contracts'), { recursive: true })
-    writeFileSync(
-      join(repo, 'contracts', 'AccessControl.sol'),
-      'pragma solidity ^0.8.0;',
-    )
+    writeFileSync(join(repo, 'contracts', 'AccessControl.sol'), SOURCE)
     execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' })
     execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'pipe' })
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -220,12 +220,13 @@ describe('generateAbis and audit', () => {
     config.releases['evm/test/1'].source.commit = commit
     writeFileSync(configPath, JSON.stringify(config))
 
+    // The audit compiles the bundle again, so the release is packed from a
+    // compile too.
     const report = await verifyLoadedRelease({
       entry: getRelease('evm/test/1', dir),
       artifacts,
       bundle,
       commit,
-      skipCompile: true,
       contractsRepo: repo,
     })
     writeReleaseFiles(join(dir, 'releases', 'v5'), report, artifacts, bundle)

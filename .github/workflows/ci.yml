@@ -57,6 +57,10 @@ jobs:
 
   audit-releases:
     runs-on: ubuntu-latest
+    env:
+      # The audit compiles each release again to check its runtime digests,
+      # and solc holds a whole compilation in memory.
+      NODE_OPTIONS: '--max-old-space-size=8192'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -4,7 +4,12 @@
  * compares it to the published manifest.
  */
 
-import { hexToUint8Array, maskImmutableRanges, uint8ToHex } from './canonical'
+import {
+  hexToUint8Array,
+  immutableRangesProblem,
+  maskImmutableRanges,
+  uint8ToHex,
+} from './canonical'
 import type { Manifest } from './manifest'
 
 export interface OnchainCheckInput {
@@ -33,15 +38,38 @@ export async function hashMaskedRuntime(
   return sha256Hex(hexToUint8Array(masked))
 }
 
+/**
+ * Return why the manifest record cannot describe `runtime`, or undefined.
+ * Deployment fills the immutables in place, so the code on chain has the
+ * length of the compiled runtime and the ranges of the compiler.
+ */
+export function runtimeShapeProblem(
+  runtime: Uint8Array,
+  expected: Manifest['artifacts'][number],
+): string | undefined {
+  if (runtime.length !== expected.runtimeCode.length) {
+    return `runtime is ${runtime.length} bytes and the release has ${expected.runtimeCode.length}`
+  }
+  return immutableRangesProblem(
+    runtime.length,
+    expected.runtimeCode.immutableReferences,
+  )
+}
+
 export async function verifyDeployedBytecode(
   input: OnchainCheckInput,
 ): Promise<OnchainCheckResult> {
-  const actual = await hashMaskedRuntime(
-    input.runtimeHex,
-    input.expected.runtimeCode.immutableReferences,
-  )
+  const runtime = hexToUint8Array(input.runtimeHex)
+  const problem = runtimeShapeProblem(runtime, input.expected)
+  const actual =
+    problem === undefined
+      ? await hashMaskedRuntime(
+          input.runtimeHex,
+          input.expected.runtimeCode.immutableReferences,
+        )
+      : await sha256Hex(runtime)
   const expected = input.expected.runtimeCode.sha256
-  const match = actual === expected
+  const match = problem === undefined && actual === expected
   return {
     name: input.expected.name,
     match,

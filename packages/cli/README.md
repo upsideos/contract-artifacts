@@ -24,7 +24,10 @@ npx contract-artifacts verify-onchain \
 
 `verify` recompiles the published standard-json input with solc-js and compares
 the result to the published bytecode. This needs no git checkout, because the
-bundle inlines every source.
+bundle inlines every source. When the release has a `manifest.json`, `verify`
+also compares each artifact record in it with the record that the compile
+gives: runtime digest, length and immutable ranges. A record that the compiler
+did not give makes `verify` exit non-zero.
 
 ```bash
 npx contract-artifacts verify --release <id>
@@ -54,7 +57,7 @@ contract names and call surfaces.
 ## Other commands
 
 ```bash
-npx contract-artifacts audit                              # hashes match the manifest
+npx contract-artifacts audit                              # hashes and compiled records match the manifest
 npx contract-artifacts generate-abis --release <id> --write
 ```
 

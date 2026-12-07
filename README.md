@@ -112,12 +112,22 @@ async function check(rpcUrl, address, name) {
   for (let i = 0; i < bytes.length; i++) {
     bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
   }
+  // Deployment fills the immutables in place, so the code length does not
+  // change. Ranges that zero every byte make all code of that length match.
+  if (bytes.length !== expected.runtimeCode.length) return false
   const refs = expected.runtimeCode.immutableReferences || {}
-  for (const ranges of Object.values(refs)) {
-    for (const { start, length } of ranges) {
-      bytes.fill(0, start, start + length)
-    }
+  const ranges = Object.values(refs)
+    .flat()
+    .sort((a, b) => a.start - b.start)
+  let end = 0
+  let masked = 0
+  for (const { start, length } of ranges) {
+    if (start < end || start + length > bytes.length) return false
+    bytes.fill(0, start, start + length)
+    end = start + length
+    masked += length
   }
+  if (masked >= bytes.length) return false
 
   const digest = await crypto.subtle.digest('SHA-256', bytes)
   const actual = [...new Uint8Array(digest)]
@@ -145,6 +155,9 @@ npx @upsideos/contract-artifacts-cli verify-onchain \
    manifest.
 3. Compile with the `solcLongVersion` from the bundle.
 4. Compare the creation bytecode to `artifacts/<Name>.json`.
+5. Hash the compiled runtime code with the compiler's immutable ranges set to
+   zero, and compare it, its length and those ranges to `runtimeCode` in the
+   manifest. The on-chain check above uses these values.
 
 The bundle inlines every source, so this needs no git checkout and no Hardhat.
 `npx @upsideos/contract-artifacts-cli verify --release <id>` runs it for you.

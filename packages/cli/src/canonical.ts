@@ -53,6 +53,62 @@ export function uint8ToHex(bytes: Uint8Array): string {
     .join('')
 }
 
+/**
+ * Return why a set of immutable ranges cannot belong to compiled runtime
+ * code of `length` bytes, or undefined when it can. The check zeroes these
+ * ranges before it hashes, so a set that zeroes every byte makes all code
+ * of that length hash the same.
+ */
+export function immutableRangesProblem(
+  length: number,
+  refs: unknown,
+): string | undefined {
+  if (refs === undefined) {
+    return length > 0 ? undefined : 'the runtime code is empty'
+  }
+  if (refs === null || typeof refs !== 'object' || Array.isArray(refs)) {
+    return 'immutable references are not an object'
+  }
+  const ranges: Array<{ start: number; length: number }> = []
+  for (const list of Object.values(refs as Record<string, unknown>)) {
+    if (!Array.isArray(list)) {
+      return 'immutable references are not lists of ranges'
+    }
+    for (const range of list as unknown[]) {
+      const start = (range as { start?: unknown } | null)?.start
+      const size = (range as { length?: unknown } | null)?.length
+      if (
+        typeof start !== 'number' ||
+        typeof size !== 'number' ||
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(size) ||
+        start < 0 ||
+        size <= 0
+      ) {
+        return 'an immutable range is not a start and a positive length'
+      }
+      ranges.push({ start, length: size })
+    }
+  }
+  ranges.sort((a, b) => a.start - b.start)
+  let end = 0
+  let masked = 0
+  for (const range of ranges) {
+    if (range.start < end) {
+      return `immutable range ${range.start}+${range.length} overlaps another range`
+    }
+    end = range.start + range.length
+    if (end > length) {
+      return `immutable range ${range.start}+${range.length} exceeds bytecode length ${length}`
+    }
+    masked += range.length
+  }
+  if (masked >= length) {
+    return 'the immutable ranges leave no runtime byte to compare'
+  }
+  return undefined
+}
+
 export function maskImmutableRanges(
   runtimeHex: string,
   refs: Record<string, Array<{ start: number; length: number }>> | undefined,
