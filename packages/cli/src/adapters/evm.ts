@@ -5,10 +5,12 @@
 
 import {
   extractMetadataHash,
+  hexToBytes,
   normalizeHex,
   sha256HexBytes,
   sha256MaskedRuntime,
 } from '../manifest'
+import { runtimeShapeProblem } from '../verify_onchain'
 import type {
   ArtifactInput,
   ChainFamilyAdapter,
@@ -177,12 +179,19 @@ export class EvmAdapter implements ChainFamilyAdapter {
   }
 
   verifyDeployed(input: VerifyDeployedInput): VerifyDeployedResult {
-    const actual = sha256MaskedRuntime(
-      input.runtimeHex,
-      input.expected.runtimeCode.immutableReferences,
+    const problem = runtimeShapeProblem(
+      hexToBytes(input.runtimeHex),
+      input.expected,
     )
+    const actual =
+      problem === undefined
+        ? sha256MaskedRuntime(
+            input.runtimeHex,
+            input.expected.runtimeCode.immutableReferences,
+          )
+        : sha256HexBytes(input.runtimeHex)
     const expected = input.expected.runtimeCode.sha256
-    const match = actual === expected
+    const match = problem === undefined && actual === expected
     return {
       name: input.expected.name,
       match,
