@@ -3,16 +3,20 @@
  * (docs static assets and vendor/abi).
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadJson, resolveReleaseDir } from './artifacts'
+import { mergeAbis, type AbiEntry } from './abi_merge'
+import { evmAdapter, sameAbi } from './adapters/evm'
+import type { ReproduceArtifactResult } from './adapters/types'
+import { canonicalize } from './canonical'
+import { loadJson, loadReleaseArtifacts, resolveReleaseDir } from './artifacts'
 import {
   findConfigRoot,
   getRelease,
   listReleases,
   type ReleaseCatalogEntry,
 } from './config'
-import { parseManifest, sha256Canonical } from './manifest'
+import { parseManifest, sha256Canonical, type Manifest } from './manifest'
 import { diffGeneratedAbis, generateAbisForRelease } from './generate_abis'
 import { generateTypedAbisForRelease } from './typed_abis'
 
@@ -131,7 +135,198 @@ function auditPackedRelease(entry: ReleaseCatalogEntry): AuditFinding[] {
     })
   }
 
+  if (manifest.build.kind === 'solc-standard-json') {
+    if (existsSync(bundlePath)) {
+      findings.push(
+        ...auditCompilerOutput(entry, releaseDir, manifest, bundlePath),
+      )
+    }
+  } else if (entry.chainFamily === 'evm' || manifest.chainFamily === 'evm') {
+    findings.push({
+      path: manifestPath,
+      ok: false,
+      message:
+        'an EVM release must name a solc standard-json build, so that ' +
+        'its ABIs can be compared with the compiler output',
+    })
+  }
+
   return findings
+}
+
+// The hashes above show only that each file agrees with the manifest, and
+// a change to a file can change its hash in the same commit. Only the
+// compiler says which ABI the audited bytecode has. So the release is
+// compiled again, and each ABI that a consumer reads is compared with the
+// compiler output: the artifact, the ABI of each contract, and each merged
+// call surface. The typed modules are compared with these files below.
+function auditCompilerOutput(
+  entry: ReleaseCatalogEntry,
+  releaseDir: string,
+  manifest: Manifest,
+  bundlePath: string,
+): AuditFinding[] {
+  const findings: AuditFinding[] = []
+  const manifestPath = join(releaseDir, 'manifest.json')
+
+  // The typed modules read the ABI at the path the manifest names. Only
+  // the paths below are compared with the compiler output.
+  const packedArtifacts = manifest.artifacts.map(a => ({
+    name: a.name,
+    path: a.abi.path,
+  }))
+  const expectedArtifacts = entry.artifacts.map(name => ({
+    name,
+    path: `abi/${name}.json`,
+  }))
+  const packedSurfaces = manifest.callSurfaces.map(s => ({
+    name: s.name,
+    path: s.abi.path,
+    mergedFrom: s.mergedFrom,
+  }))
+  const expectedSurfaces = entry.callSurfaces.map(s => ({
+    name: s.name,
+    path: `abi/merged/${s.name}.json`,
+    mergedFrom: s.mergedFrom,
+  }))
+  const layout =
+    canonicalize(packedArtifacts) === canonicalize(expectedArtifacts) &&
+    canonicalize(packedSurfaces) === canonicalize(expectedSurfaces)
+  findings.push({
+    path: manifestPath,
+    ok: layout,
+    message: layout
+      ? 'manifest lists the ABIs of the config'
+      : 'manifest ABIs differ from the contracts and call surfaces of the config',
+  })
+
+  // A consumer can read any file in the package by its name. A file that
+  // the config does not list is not compared with the compiler output.
+  for (const path of unlistedAbiFiles(entry, releaseDir)) {
+    findings.push({
+      path,
+      ok: false,
+      message:
+        'the config does not list this file, so it is not compared with ' +
+        'the compiler ABI',
+    })
+  }
+
+  let compiled: ReproduceArtifactResult[]
+  let artifactPaths: string[]
+  try {
+    const bundle = loadJson(bundlePath) as Record<string, unknown>
+    const artifacts = loadReleaseArtifacts(entry)
+    artifactPaths = artifacts.map(a => a.path)
+    compiled = evmAdapter.reproduceSync({
+      standardJson: bundle.input as Record<string, unknown>,
+      compilerLongVersion: String(bundle.solcLongVersion),
+      artifacts,
+    })
+  } catch (error) {
+    findings.push({
+      path: bundlePath,
+      ok: false,
+      message: `cannot compare the release with the compiler output: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    })
+    return findings
+  }
+
+  // A reproduced artifact has the compiler ABI, so only those give an ABI
+  // to compare the other files with.
+  const compilerAbis = new Map<string, unknown[]>()
+  compiled.forEach((result, i) => {
+    if (result.reproduced) {
+      compilerAbis.set(result.name, result.abi)
+    }
+    findings.push({
+      path: artifactPaths[i],
+      ok: result.reproduced,
+      message: result.reproduced
+        ? 'artifact bytecode and ABI match the compiler output'
+        : `${result.message ?? 'artifact does not match'} (compiler output)`,
+    })
+  })
+
+  for (const name of entry.artifacts) {
+    const path = join(releaseDir, 'abi', `${name}.json`)
+    if (!existsSync(path)) {
+      findings.push({ path, ok: false, message: 'missing ABI' })
+      continue
+    }
+    findings.push(compareWithCompiler(path, compilerAbis.get(name), name))
+  }
+
+  for (const surface of entry.callSurfaces) {
+    const path = join(releaseDir, 'abi', 'merged', `${surface.name}.json`)
+    if (!existsSync(path)) {
+      findings.push({ path, ok: false, message: 'missing merged ABI' })
+      continue
+    }
+    const parts = surface.mergedFrom.map(name => compilerAbis.get(name))
+    const expected = parts.every(part => part !== undefined)
+      ? mergeAbis(parts as AbiEntry[][])
+      : undefined
+    findings.push(compareWithCompiler(path, expected, surface.name))
+  }
+
+  return findings
+}
+
+function unlistedAbiFiles(
+  entry: ReleaseCatalogEntry,
+  releaseDir: string,
+): string[] {
+  const listed = new Set([
+    ...entry.artifacts.map(name => join(releaseDir, 'abi', `${name}.json`)),
+    ...entry.artifacts.map(name =>
+      join(releaseDir, 'artifacts', `${name}.json`),
+    ),
+    ...entry.callSurfaces.map(s =>
+      join(releaseDir, 'abi', 'merged', `${s.name}.json`),
+    ),
+  ])
+  const files: string[] = []
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) {
+      return
+    }
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) {
+        walk(path)
+      } else {
+        files.push(path)
+      }
+    }
+  }
+  walk(join(releaseDir, 'abi'))
+  walk(join(releaseDir, 'artifacts'))
+  return files.filter(path => !listed.has(path)).sort()
+}
+
+function compareWithCompiler(
+  path: string,
+  compilerAbi: unknown[] | undefined,
+  name: string,
+): AuditFinding {
+  if (compilerAbi === undefined) {
+    return {
+      path,
+      ok: false,
+      message: `no compiler ABI for ${name} to compare with, because an artifact does not reproduce`,
+    }
+  }
+  const match = sameAbi(compilerAbi, loadJson(path))
+  return {
+    path,
+    ok: match,
+    message: match
+      ? 'ABI matches the compiler ABI'
+      : 'ABI differs from the compiler ABI',
+  }
 }
 
 function auditConsumerCopies(entry: ReleaseCatalogEntry): AuditFinding[] {

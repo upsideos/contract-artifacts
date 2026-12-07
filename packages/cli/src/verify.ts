@@ -212,11 +212,15 @@ export async function verifyLoadedRelease(options: {
       })
     }
 
+    // An allowance accepts bytecode that does not reproduce. It does not
+    // accept an ABI that the compiler contradicts.
     const allow = new Set(options.allowUnreproduced ?? [])
     const proofBOk =
       options.skipCompile === true
         ? true
-        : compiled.every(a => a.reproduced || allow.has(a.name))
+        : compiled.every(
+            a => a.reproduced || (allow.has(a.name) && !a.abiMismatch),
+          )
 
     const artifactRecords = options.artifacts.map(artifact =>
       artifactRecordFrom(

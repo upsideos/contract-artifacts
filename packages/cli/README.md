@@ -23,8 +23,10 @@ npx contract-artifacts verify-onchain \
 ## Recompile and compare
 
 `verify` recompiles the published standard-json input with solc-js and compares
-the result to the published bytecode. This needs no git checkout, because the
-bundle inlines every source.
+the result to the published bytecode and ABI of each artifact. This needs no
+git checkout, because the bundle inlines every source. An artifact with an ABI
+that is different from the compiler ABI does not reproduce, and
+`--allow-unreproduced` does not accept it.
 
 ```bash
 npx contract-artifacts verify --release <id>
@@ -54,7 +56,7 @@ contract names and call surfaces.
 ## Other commands
 
 ```bash
-npx contract-artifacts audit                              # hashes match the manifest
+npx contract-artifacts audit                              # hashes match the manifest, ABIs match the compiler
 npx contract-artifacts generate-abis --release <id> --write
 ```
 

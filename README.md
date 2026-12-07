@@ -144,7 +144,12 @@ npx @upsideos/contract-artifacts-cli verify-onchain \
 2. Check its canonical SHA-256 against `build.standardJson.sha256` in the
    manifest.
 3. Compile with the `solcLongVersion` from the bundle.
-4. Compare the creation bytecode to `artifacts/<Name>.json`.
+4. Compare the creation bytecode and the ABI to `artifacts/<Name>.json`.
+
+The `audit` command also compiles each release. It compares the compiler ABI
+with `artifacts/<Name>.json`, `abi/<Name>.json` and each merged call surface in
+`abi/merged/`. The audit fails if the release holds an ABI file that the config
+does not list.
 
 The bundle inlines every source, so this needs no git checkout and no Hardhat.
 `npx @upsideos/contract-artifacts-cli verify --release <id>` runs it for you.
@@ -155,7 +160,7 @@ recompiles to its published bytecode cannot merge.
 
 ## What you can verify
 
-- The published sources recompile to the published bytecode.
+- The published sources recompile to the published bytecode and ABIs.
 - The published bytecode matches `eth_getCode` after masking immutable ranges.
 - The npm tarball matches this repository, through the Sigstore provenance
   attestation that npm records for each published version.

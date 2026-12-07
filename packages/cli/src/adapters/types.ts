@@ -29,6 +29,11 @@ export interface ReproduceArtifactResult {
   immutableReferences: Record<string, Array<{ start: number; length: number }>>
   metadataHash?: string
   reproduced: boolean
+  /**
+   * The compiler output has the contract, and its ABI is not the ABI of
+   * the artifact. No allowance accepts such an artifact.
+   */
+  abiMismatch: boolean
   message?: string
 }
 

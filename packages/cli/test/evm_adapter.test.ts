@@ -15,6 +15,7 @@ const artifact: ArtifactInput = {
 describe('compareArtifact', () => {
   it('marks a creation-code match as reproduced', () => {
     const result = compareArtifact(artifact, {
+      abi: [],
       evm: {
         bytecode: { object: '1122' },
         deployedBytecode: { object: '3344' },
@@ -94,7 +95,10 @@ describe('EvmAdapter.reproduce', () => {
         JSON.stringify({
           contracts: {
             'contracts/AccessControl.sol': {
-              AccessControl: { evm: { bytecode: { object: '1122' } } },
+              AccessControl: {
+                abi: [],
+                evm: { bytecode: { object: '1122' } },
+              },
             },
           },
         }),
@@ -127,7 +131,10 @@ describe('EvmAdapter.reproduce', () => {
         JSON.stringify({
           contracts: {
             'contracts/AccessControl.sol': {
-              AccessControl: { evm: { bytecode: { object: '1122' } } },
+              AccessControl: {
+                abi: [],
+                evm: { bytecode: { object: '1122' } },
+              },
             },
           },
         }),
