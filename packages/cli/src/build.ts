@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
 import { loadArtifactFile, type LoadedArtifact } from './artifacts'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
@@ -224,17 +224,55 @@ export function convertHardhatArtifact(
   return simplified
 }
 
+interface NamedArtifact {
+  path: string
+  fullyQualifiedName: string
+  raw: Record<string, unknown>
+}
+
+/**
+ * Hardhat writes each contract to <source path>/<Name>.json, so the
+ * directory of the file is the source the contract was compiled from.
+ * Two files with the same name are two contracts, and the build cannot
+ * tell which one the release means.
+ */
 function findNamedArtifact(
   artifactsDir: string,
   name: string,
-): string | undefined {
-  const exact = walkFiles(artifactsDir).find(
-    path =>
-      basename(path) === `${name}.json` &&
-      !path.includes('build-info') &&
-      !path.endsWith('.dbg.json'),
-  )
-  return exact
+): NamedArtifact | undefined {
+  const found = walkFiles(artifactsDir)
+    .filter(
+      path =>
+        basename(path) === `${name}.json` &&
+        !path.includes('build-info') &&
+        !path.endsWith('.dbg.json'),
+    )
+    .map(path => ({
+      path,
+      source: relative(artifactsDir, dirname(path)).split(sep).join('/'),
+    }))
+    .filter(candidate => !isFilteredSource(candidate.source))
+  if (found.length === 0) {
+    return undefined
+  }
+  if (found.length > 1) {
+    throw new Error(
+      `Hardhat artifact for ${name} is in more than one source (${found
+        .map(candidate => candidate.source)
+        .join(', ')})`,
+    )
+  }
+  const { path, source } = found[0]
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  if (
+    (raw.sourceName !== undefined && raw.sourceName !== source) ||
+    (raw.contractName !== undefined && raw.contractName !== name)
+  ) {
+    throw new Error(
+      `${path} records ${String(raw.sourceName)}:${String(raw.contractName)}, not ${source}:${name}`,
+    )
+  }
+  return { path, fullyQualifiedName: `${source}:${name}`, raw }
 }
 
 export async function buildRelease(options: BuildOptions): Promise<{
@@ -254,17 +292,15 @@ export async function buildRelease(options: BuildOptions): Promise<{
 
   const converted: LoadedArtifact[] = []
   for (const name of entry.artifacts) {
-    const path = findNamedArtifact(options.artifactsDir, name)
-    if (path === undefined) {
+    const found = findNamedArtifact(options.artifactsDir, name)
+    if (found === undefined) {
       throw new Error(`Hardhat artifact for ${name} is missing`)
     }
-    const simplified = convertHardhatArtifact(
-      JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
-    )
+    const simplified = convertHardhatArtifact(found.raw)
     const dest = join(options.outDir, 'artifacts', `${name}.json`)
     mkdirSync(dirname(dest), { recursive: true })
     writeFileSync(dest, JSON.stringify(simplified), 'utf8')
-    converted.push(loadArtifactFile(dest, name))
+    converted.push(loadArtifactFile(dest, name, found.fullyQualifiedName))
   }
 
   const report = await verifyLoadedRelease({
