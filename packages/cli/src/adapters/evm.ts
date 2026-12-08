@@ -82,17 +82,48 @@ export function assertSolcVersion(
   }
 }
 
-function compiledIndex(
-  output: SolcOutput,
-): Map<string, { source: string; contract: SolcContract }> {
-  const index = new Map<string, { source: string; contract: SolcContract }>()
+interface CompiledIndex {
+  byQualifiedName: Map<string, SolcContract>
+  sourcesByName: Map<string, string[]>
+}
+
+/**
+ * Keys each output by its fully qualified name only. A short name can
+ * come from more than one source file, and a lookup by short name lets
+ * a file other than the one the release names supply the bytecode.
+ */
+function compiledIndex(output: SolcOutput): CompiledIndex {
+  const byQualifiedName = new Map<string, SolcContract>()
+  const sourcesByName = new Map<string, string[]>()
   for (const [source, contracts] of Object.entries(output.contracts ?? {})) {
     for (const [name, contract] of Object.entries(contracts)) {
-      index.set(name, { source, contract })
-      index.set(`${source}:${name}`, { source, contract })
+      byQualifiedName.set(`${source}:${name}`, contract)
+      sourcesByName.set(name, [...(sourcesByName.get(name) ?? []), source])
     }
   }
-  return index
+  return { byQualifiedName, sourcesByName }
+}
+
+export function contractNameOf(fullyQualifiedName: string): string {
+  return fullyQualifiedName.slice(fullyQualifiedName.lastIndexOf(':') + 1)
+}
+
+function bindingProblem(
+  artifact: ArtifactInput,
+  index: CompiledIndex,
+): string | undefined {
+  const name = contractNameOf(artifact.fullyQualifiedName)
+  if (name !== artifact.name) {
+    return `artifact ${artifact.name} names contract ${artifact.fullyQualifiedName}`
+  }
+  const sources = index.sourcesByName.get(name) ?? []
+  if (sources.length > 1) {
+    return `contract ${name} is in more than one source (${sources.join(', ')})`
+  }
+  if (!index.byQualifiedName.has(artifact.fullyQualifiedName)) {
+    return `contract ${artifact.fullyQualifiedName} is not in the compiler output`
+  }
+  return undefined
 }
 
 function toHex(object: string | undefined): string {
@@ -158,9 +189,9 @@ export class EvmAdapter implements ChainFamilyAdapter {
     }
     const index = compiledIndex(output)
     return input.artifacts.map(artifact => {
-      const hit =
-        index.get(artifact.fullyQualifiedName) ?? index.get(artifact.name)
-      if (hit === undefined) {
+      const problem = bindingProblem(artifact, index)
+      const compiled = index.byQualifiedName.get(artifact.fullyQualifiedName)
+      if (problem !== undefined || compiled === undefined) {
         return {
           name: artifact.name,
           fullyQualifiedName: artifact.fullyQualifiedName,
@@ -169,10 +200,12 @@ export class EvmAdapter implements ChainFamilyAdapter {
           runtimeCode: '0x',
           immutableReferences: {},
           reproduced: false,
-          message: `contract ${artifact.fullyQualifiedName} is not in the compiler output`,
+          message:
+            problem ??
+            `contract ${artifact.fullyQualifiedName} is not in the compiler output`,
         }
       }
-      return compareArtifact(artifact, hit.contract)
+      return compareArtifact(artifact, compiled)
     })
   }
 

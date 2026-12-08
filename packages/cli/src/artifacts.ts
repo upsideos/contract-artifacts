@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { ArtifactInput } from './adapters/types'
 import type { ReleaseCatalogEntry } from './config'
+import { parseManifest } from './manifest'
 
 export interface LoadedArtifact extends ArtifactInput {
   path: string
@@ -23,11 +24,29 @@ export function loadJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8')) as unknown
 }
 
-export function loadArtifactFile(path: string, name: string): LoadedArtifact {
+export function conventionalQualifiedName(name: string): string {
+  return `contracts/${name}.sol:${name}`
+}
+
+function assertQualifiedName(name: string, fullyQualifiedName: string): void {
+  const separator = fullyQualifiedName.lastIndexOf(':')
+  if (separator <= 0 || fullyQualifiedName.slice(separator + 1) !== name) {
+    throw new Error(
+      `${fullyQualifiedName} is not a fully qualified name for contract ${name}`,
+    )
+  }
+}
+
+export function loadArtifactFile(
+  path: string,
+  name: string,
+  fullyQualifiedName: string,
+): LoadedArtifact {
   const raw = loadJson(path) as Record<string, unknown>
   if (!Array.isArray(raw.abi) || typeof raw.bytecode !== 'string') {
     throw new Error(`${path} is not a {abi, bytecode} artifact`)
   }
+  assertQualifiedName(name, fullyQualifiedName)
   const deployed =
     typeof raw.deployedBytecode === 'string' ? raw.deployedBytecode : undefined
   const refs =
@@ -38,7 +57,7 @@ export function loadArtifactFile(path: string, name: string): LoadedArtifact {
       : undefined
   return {
     name,
-    fullyQualifiedName: `contracts/${name}.sol:${name}`,
+    fullyQualifiedName,
     abi: raw.abi,
     bytecode: raw.bytecode,
     deployedBytecode: deployed,
@@ -95,16 +114,47 @@ export function resolveArtifactsDir(entry: ReleaseCatalogEntry): string {
   )
 }
 
+/**
+ * The manifest records the source file each artifact was compiled from.
+ * A release without a manifest has no such record, so each artifact is
+ * bound to contracts/<Name>.sol, and the recompile must find it there.
+ */
+function releaseQualifiedNames(
+  entry: ReleaseCatalogEntry,
+): (name: string) => string {
+  const packed = resolveReleaseDir(entry)
+  const manifestPath =
+    packed !== undefined ? join(packed, 'manifest.json') : undefined
+  if (manifestPath === undefined || !existsSync(manifestPath)) {
+    return conventionalQualifiedName
+  }
+  const recorded = new Map<string, string>()
+  for (const artifact of parseManifest(loadJson(manifestPath)).artifacts) {
+    if (recorded.has(artifact.name)) {
+      throw new Error(`${manifestPath} lists ${artifact.name} more than once`)
+    }
+    recorded.set(artifact.name, artifact.fullyQualifiedName)
+  }
+  return name => {
+    const fullyQualifiedName = recorded.get(name)
+    if (fullyQualifiedName === undefined) {
+      throw new Error(`${manifestPath} does not list ${name}`)
+    }
+    return fullyQualifiedName
+  }
+}
+
 export function loadReleaseArtifacts(
   entry: ReleaseCatalogEntry,
 ): LoadedArtifact[] {
   const dir = resolveArtifactsDir(entry)
+  const qualifiedName = releaseQualifiedNames(entry)
   return entry.artifacts.map(name => {
     const path = join(dir, `${name}.json`)
     if (!existsSync(path)) {
       throw new Error(`Missing artifact ${path}`)
     }
-    return loadArtifactFile(path, name)
+    return loadArtifactFile(path, name, qualifiedName(name))
   })
 }
 
