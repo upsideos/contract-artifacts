@@ -6,11 +6,21 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { isSafeName, isSafeRelativePath } from './safe_path'
+
+// These values become output paths, so they must stay inside the root.
+const relativePath = z.string().min(1).refine(isSafeRelativePath, {
+  message: 'must be a relative path with no parent segment',
+})
+
+const fileName = z.string().min(1).refine(isSafeName, {
+  message: 'must be a plain file name with no path separator',
+})
 
 export const vendorAbiCopySchema = z.object({
   source: z.string().min(1),
-  vendorFile: z.string().nullable(),
-  docsFile: z.string().min(1),
+  vendorFile: relativePath.nullable(),
+  docsFile: relativePath,
   merged: z.boolean(),
 })
 
@@ -19,8 +29,8 @@ export const releaseConfigSchema = z.object({
   tokenType: z.string().min(1).optional(),
   artifactsDir: z.string().min(1).optional(),
   releaseDir: z.string().min(1).optional(),
-  docsDir: z.string().min(1).optional(),
-  vendorDir: z.string().min(1).optional(),
+  docsDir: relativePath.optional(),
+  vendorDir: relativePath.optional(),
   packageName: z.string().min(1).optional(),
   packageRelease: z.string().min(1).optional(),
   // The day this release went out, which is not the day the audit ended.
@@ -46,11 +56,11 @@ export const releaseConfigSchema = z.object({
       .optional(),
     completedAt: z.string().optional(),
   }),
-  artifacts: z.array(z.string().min(1)).min(1),
+  artifacts: z.array(fileName).min(1),
   callSurfaces: z
     .array(
       z.object({
-        name: z.string().min(1),
+        name: fileName,
         mergedFrom: z.array(z.string().min(1)).min(1),
       }),
     )

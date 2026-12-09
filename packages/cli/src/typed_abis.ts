@@ -11,12 +11,13 @@
  * ABI bytes appear once in the package however many modules read them.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { loadJson, resolveReleaseDir } from './artifacts'
 import type { ReleaseCatalogEntry } from './config'
 import type { GeneratedFile } from './generate_abis'
 import { parseManifest } from './manifest'
+import { writeFileInside } from './safe_path'
 
 interface AbiModuleEntry {
   /** The exported name, such as `restrictedLockupTokenAbi`. */
@@ -158,11 +159,11 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
       return
     }
     files.push({
-      path: join('typed', `${module}.d.ts`),
+      path: `typed/${module}.d.ts`,
       contents: declarationFile(entries, manifest.releaseId, note, releaseDir),
     })
     files.push({
-      path: join('typed', `${module}.js`),
+      path: `typed/${module}.js`,
       contents: runtimeFile(entries, manifest.releaseId, note),
     })
   }
@@ -176,9 +177,7 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
 export function writeTypedAbiModules(releaseDir: string): GeneratedFile[] {
   const files = typedAbiModules(releaseDir)
   for (const file of files) {
-    const dest = join(releaseDir, file.path)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, file.contents, 'utf8')
+    writeFileInside(releaseDir, file.path, file.contents)
   }
   return files
 }

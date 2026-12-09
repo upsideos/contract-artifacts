@@ -2,15 +2,19 @@
  * Write docs and vendor ABI trees from a packed or flat release.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import { loadReleaseArtifacts } from './artifacts'
 import { findConfigRoot, getRelease, type ReleaseCatalogEntry } from './config'
+import { confinedPath, outputSegments, writeFileInside } from './safe_path'
 
 export interface GeneratedFile {
   path: string
   contents: string
+}
+
+function outputPath(dir: string, file: string): string {
+  return [...outputSegments(dir), ...outputSegments(file)].join('/')
 }
 
 function prettyAbi(abi: unknown): string {
@@ -45,11 +49,14 @@ export function generateAbisForRelease(
     }
     const body = prettyAbi(abi)
     if (entry.docsDir !== undefined) {
-      files.push({ path: join(entry.docsDir, copy.docsFile), contents: body })
+      files.push({
+        path: outputPath(entry.docsDir, copy.docsFile),
+        contents: body,
+      })
     }
     if (copy.vendorFile !== null) {
       files.push({
-        path: join(vendorDir, copy.vendorFile),
+        path: outputPath(vendorDir, copy.vendorFile),
         contents: body,
       })
     }
@@ -62,9 +69,10 @@ export function writeGeneratedAbis(
   configRoot: string,
 ): void {
   for (const file of files) {
-    const dest = join(configRoot, file.path)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, file.contents, 'utf8')
+    outputSegments(file.path)
+  }
+  for (const file of files) {
+    writeFileInside(configRoot, file.path, file.contents)
   }
 }
 
@@ -73,7 +81,7 @@ export function diffGeneratedAbis(
   configRoot: string,
 ): Array<{ path: string; status: 'match' | 'differ' | 'missing' }> {
   return files.map(file => {
-    const dest = join(configRoot, file.path)
+    const dest = confinedPath(configRoot, file.path)
     try {
       const current = readFileSync(dest, 'utf8')
       return {
