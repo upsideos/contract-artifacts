@@ -14,6 +14,7 @@ import {
   normalizeHex,
   stripHexPrefix,
 } from './canonical'
+import { contractNameSchema } from './contract_name'
 
 export {
   canonicalize,
@@ -63,7 +64,7 @@ export const codeRef = z.object({
 })
 
 export const artifactRecord = z.object({
-  name: z.string().min(1),
+  name: contractNameSchema,
   fullyQualifiedName: z.string().min(1),
   abi: fileRef,
   creationCode: codeRef,
@@ -73,9 +74,9 @@ export const artifactRecord = z.object({
 })
 
 export const callSurface = z.object({
-  name: z.string().min(1),
+  name: contractNameSchema,
   abi: fileRef,
-  mergedFrom: z.array(z.string().min(1)).min(1),
+  mergedFrom: z.array(contractNameSchema).min(1),
 })
 
 export const evmBuild = z.object({

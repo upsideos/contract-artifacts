@@ -15,6 +15,7 @@ import {
 } from './artifacts'
 import { findConfigRoot, getRelease, type ReleaseCatalogEntry } from './config'
 import { mergeAbis, type AbiEntry } from './abi_merge'
+import { artifactAbiPath, callSurfaceAbiPath } from './contract_name'
 import {
   extractMetadataHash,
   hexToBytes,
@@ -126,7 +127,7 @@ function artifactRecordFrom(
     name: artifact.name,
     fullyQualifiedName: artifact.fullyQualifiedName,
     abi: {
-      path: `abi/${artifact.name}.json`,
+      path: artifactAbiPath(artifact.name),
       sha256: sha256Canonical(artifact.abi),
       entryCount: artifact.abi.length,
     },
@@ -161,7 +162,7 @@ export function buildCallSurfaces(
     return {
       name: surface.name,
       abi: {
-        path: `abi/merged/${surface.name}.json`,
+        path: callSurfaceAbiPath(surface.name),
         sha256: sha256Canonical(merged),
         entryCount: merged.length,
       },

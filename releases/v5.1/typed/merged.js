@@ -5,4 +5,4 @@
 // extensions, so a caller that talks to the token address needs this
 // rather than the token ABI alone.
 'use strict'
-exports.restrictedLockupTokenAbi = require('../abi/merged/RestrictedLockupToken.json')
+exports.restrictedLockupTokenAbi = require("../abi/merged/RestrictedLockupToken.json")
