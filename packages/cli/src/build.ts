@@ -6,18 +6,12 @@
  * convert artifacts, and merge call-surface ABIs.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
 import { loadArtifactFile, type LoadedArtifact } from './artifacts'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
+import { writeFileInside } from './safe_path'
 import { verifyLoadedRelease } from './verify'
 
 export const FILTERED_SOURCE_PREFIXES = [
@@ -245,11 +239,10 @@ export async function buildRelease(options: BuildOptions): Promise<{
   const configRoot = options.configRoot ?? findConfigRoot()
   const entry = getRelease(options.releaseId, configRoot)
   const bundle = selectVerificationBundle(options.artifactsDir)
-  mkdirSync(options.outDir, { recursive: true })
-  writeFileSync(
-    join(options.outDir, 'verification-source-codes.json'),
+  writeFileInside(
+    options.outDir,
+    'verification-source-codes.json',
     JSON.stringify(bundle),
-    'utf8',
   )
 
   const converted: LoadedArtifact[] = []
@@ -261,9 +254,11 @@ export async function buildRelease(options: BuildOptions): Promise<{
     const simplified = convertHardhatArtifact(
       JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
     )
-    const dest = join(options.outDir, 'artifacts', `${name}.json`)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, JSON.stringify(simplified), 'utf8')
+    const dest = writeFileInside(
+      options.outDir,
+      `artifacts/${name}.json`,
+      JSON.stringify(simplified),
+    )
     converted.push(loadArtifactFile(dest, name))
   }
 
