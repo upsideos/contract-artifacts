@@ -3,5 +3,5 @@
 //
 // The ABI of each contract in this release, as its own declaration.
 'use strict'
-exports.accessControlAbi = require('../abi/AccessControl.json')
-exports.recallablePaymentAbi = require('../abi/RecallablePayment.json')
+exports.accessControlAbi = require("../abi/AccessControl.json")
+exports.recallablePaymentAbi = require("../abi/RecallablePayment.json")

@@ -7,6 +7,11 @@ import { join } from 'node:path'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import type { LoadedArtifact } from './artifacts'
 import { canonicalize } from './canonical'
+import {
+  artifactAbiPath,
+  assertContractName,
+  callSurfaceAbiPath,
+} from './contract_name'
 import { writeTypedAbiModules } from './typed_abis'
 import type { VerifyReport } from './verify'
 
@@ -16,6 +21,19 @@ export function writeReleaseFiles(
   artifacts: LoadedArtifact[],
   bundle: Record<string, unknown>,
 ): void {
+  const artifactPaths = artifacts.map(artifact =>
+    artifactAbiPath(artifact.name),
+  )
+  const surfacePaths = report.manifest.callSurfaces.map(surface => {
+    const path = callSurfaceAbiPath(surface.name)
+    if (surface.abi.path !== path) {
+      throw new Error(
+        `${surface.name} lists ABI path ${JSON.stringify(surface.abi.path)}, expected ${JSON.stringify(path)}`,
+      )
+    }
+    return path
+  })
+
   mkdirSync(join(outDir, 'abi', 'merged'), { recursive: true })
   mkdirSync(join(outDir, 'artifacts'), { recursive: true })
   writeFileSync(
@@ -29,9 +47,9 @@ export function writeReleaseFiles(
     'utf8',
   )
   const byName = new Map(artifacts.map(a => [a.name, a]))
-  for (const artifact of artifacts) {
+  artifacts.forEach((artifact, index) => {
     writeFileSync(
-      join(outDir, 'abi', `${artifact.name}.json`),
+      join(outDir, artifactPaths[index]),
       canonicalize(artifact.abi),
       'utf8',
     )
@@ -45,8 +63,8 @@ export function writeReleaseFiles(
       }),
       'utf8',
     )
-  }
-  for (const surface of report.manifest.callSurfaces) {
+  })
+  report.manifest.callSurfaces.forEach((surface, index) => {
     const parts = surface.mergedFrom.map(name => {
       const artifact = byName.get(name)
       if (artifact === undefined) {
@@ -55,11 +73,11 @@ export function writeReleaseFiles(
       return artifact.abi as AbiEntry[]
     })
     writeFileSync(
-      join(outDir, surface.abi.path),
+      join(outDir, surfacePaths[index]),
       canonicalize(mergeAbis(parts)),
       'utf8',
     )
-  }
+  })
 
   // The typed modules read the files above, so they go out with them. A
   // release that shipped one without the other would let a consumer
@@ -68,8 +86,14 @@ export function writeReleaseFiles(
 }
 
 export function writeReleaseIndex(outDir: string, names: string[]): void {
+  for (const name of names) {
+    assertContractName(name, 'Artifact name')
+  }
   const requires = names
-    .map(name => `  ${name}: require('./artifacts/${name}.json'),`)
+    .map(
+      name =>
+        `  ${name}: require(${JSON.stringify(`./artifacts/${name}.json`)}),`,
+    )
     .join('\n')
   writeFileSync(
     join(outDir, 'index.js'),

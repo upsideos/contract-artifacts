@@ -99,7 +99,7 @@ describe('generateTypedAbisForRelease', () => {
     const runtime = files.find(f => f.path.endsWith('merged.js'))
 
     expect(runtime?.contents).toContain(
-      "exports.restrictedLockupTokenAbi = require('../abi/merged/RestrictedLockupToken.json')",
+      'exports.restrictedLockupTokenAbi = require("../abi/merged/RestrictedLockupToken.json")',
     )
   })
 

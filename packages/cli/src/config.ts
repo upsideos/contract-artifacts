@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { contractNameSchema } from './contract_name'
 
 export const vendorAbiCopySchema = z.object({
   source: z.string().min(1),
@@ -46,12 +47,12 @@ export const releaseConfigSchema = z.object({
       .optional(),
     completedAt: z.string().optional(),
   }),
-  artifacts: z.array(z.string().min(1)).min(1),
+  artifacts: z.array(contractNameSchema).min(1),
   callSurfaces: z
     .array(
       z.object({
-        name: z.string().min(1),
-        mergedFrom: z.array(z.string().min(1)).min(1),
+        name: contractNameSchema,
+        mergedFrom: z.array(contractNameSchema).min(1),
       }),
     )
     .default([]),
