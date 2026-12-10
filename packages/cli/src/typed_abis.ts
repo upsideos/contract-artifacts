@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { loadJson, resolveReleaseDir } from './artifacts'
 import type { ReleaseCatalogEntry } from './config'
 import type { GeneratedFile } from './generate_abis'
-import { parseManifest } from './manifest'
+import { parseManifest, type Manifest } from './manifest'
 
 interface AbiModuleEntry {
   /** The exported name, such as `restrictedLockupTokenAbi`. */
@@ -47,6 +47,65 @@ const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 function propertyName(key: string): string {
   return IDENTIFIER.test(key) ? key : JSON.stringify(key)
+}
+
+// The runtime module copies these strings into JavaScript source. Each
+// pattern must not let a quote, a line terminator or a parent directory
+// through.
+const ABI_PATH = /^abi\/(?:merged\/)?[A-Za-z_$][A-Za-z0-9_$]*\.json$/
+const RELEASE_ID =
+  /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/
+
+/** Refuse a contract or call surface name that is not one identifier. */
+export function checkContractName(name: string): string {
+  if (!IDENTIFIER.test(name)) {
+    throw new Error(
+      `Contract name is not an identifier: ${JSON.stringify(name)}`,
+    )
+  }
+  return name
+}
+
+/** Refuse an ABI path that is not abi/<name>.json or abi/merged/<name>.json. */
+export function checkAbiPath(path: string): string {
+  if (!ABI_PATH.test(path)) {
+    throw new Error(`ABI path is not allowed: ${JSON.stringify(path)}`)
+  }
+  return path
+}
+
+function checkReleaseId(releaseId: string): string {
+  if (!RELEASE_ID.test(releaseId)) {
+    throw new Error(`Release id is not allowed: ${JSON.stringify(releaseId)}`)
+  }
+  return releaseId
+}
+
+function moduleEntry(contract: string, path: string): AbiModuleEntry {
+  return {
+    name: exportName(checkContractName(contract)),
+    path: checkAbiPath(path),
+  }
+}
+
+/**
+ * Check every manifest string that goes into a typed module. Call this
+ * before writing any file that the manifest names.
+ */
+export function checkTypedAbiManifest(manifest: Manifest): {
+  releaseId: string
+  plain: AbiModuleEntry[]
+  merged: AbiModuleEntry[]
+} {
+  return {
+    releaseId: checkReleaseId(manifest.releaseId),
+    plain: manifest.artifacts.map(artifact =>
+      moduleEntry(artifact.name, artifact.abi.path),
+    ),
+    merged: manifest.callSurfaces.map(surface =>
+      moduleEntry(surface.name, surface.abi.path),
+    ),
+  }
 }
 
 /**
@@ -137,16 +196,9 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
   if (!existsSync(manifestPath)) {
     throw new Error(`Missing ${manifestPath}`)
   }
-  const manifest = parseManifest(loadJson(manifestPath))
-
-  const plain = manifest.artifacts.map(artifact => ({
-    name: exportName(artifact.name),
-    path: artifact.abi.path,
-  }))
-  const merged = manifest.callSurfaces.map(surface => ({
-    name: exportName(surface.name),
-    path: surface.abi.path,
-  }))
+  const { releaseId, plain, merged } = checkTypedAbiManifest(
+    parseManifest(loadJson(manifestPath)),
+  )
 
   const files: GeneratedFile[] = []
   const emit = (
@@ -159,11 +211,11 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
     }
     files.push({
       path: join('typed', `${module}.d.ts`),
-      contents: declarationFile(entries, manifest.releaseId, note, releaseDir),
+      contents: declarationFile(entries, releaseId, note, releaseDir),
     })
     files.push({
       path: join('typed', `${module}.js`),
-      contents: runtimeFile(entries, manifest.releaseId, note),
+      contents: runtimeFile(entries, releaseId, note),
     })
   }
 
