@@ -7,7 +7,11 @@ import { join } from 'node:path'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import type { LoadedArtifact } from './artifacts'
 import { canonicalize } from './canonical'
-import { writeTypedAbiModules } from './typed_abis'
+import {
+  checkContractName,
+  checkTypedAbiManifest,
+  writeTypedAbiModules,
+} from './typed_abis'
 import type { VerifyReport } from './verify'
 
 export function writeReleaseFiles(
@@ -16,6 +20,8 @@ export function writeReleaseFiles(
   artifacts: LoadedArtifact[],
   bundle: Record<string, unknown>,
 ): void {
+  checkTypedAbiManifest(report.manifest)
+  artifacts.forEach(artifact => checkContractName(artifact.name))
   mkdirSync(join(outDir, 'abi', 'merged'), { recursive: true })
   mkdirSync(join(outDir, 'artifacts'), { recursive: true })
   writeFileSync(
@@ -68,6 +74,7 @@ export function writeReleaseFiles(
 }
 
 export function writeReleaseIndex(outDir: string, names: string[]): void {
+  names.forEach(checkContractName)
   const requires = names
     .map(name => `  ${name}: require('./artifacts/${name}.json'),`)
     .join('\n')
