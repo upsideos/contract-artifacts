@@ -43,7 +43,28 @@ export function exportName(contract: string): string {
   return `${contract.charAt(0).toLowerCase()}${contract.slice(1)}Abi`
 }
 
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+export const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+// The generated modules are source code, and these values come from the
+// manifest. No pattern accepts a quote, a backslash or a line terminator,
+// so a value cannot end the comment or the string that holds it.
+const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._/@+-]*$/
+const ABI_PATH =
+  /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.json$/
+
+/** Stop when a value is not safe to write into generated source. */
+export function sourceText(
+  value: string,
+  pattern: RegExp,
+  what: string,
+): string {
+  if (!pattern.test(value)) {
+    throw new Error(
+      `Cannot write ${what} ${JSON.stringify(value)} into generated source`,
+    )
+  }
+  return value
+}
 
 function propertyName(key: string): string {
   return IDENTIFIER.test(key) ? key : JSON.stringify(key)
@@ -138,15 +159,18 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
     throw new Error(`Missing ${manifestPath}`)
   }
   const manifest = parseManifest(loadJson(manifestPath))
+  const releaseId = sourceText(manifest.releaseId, RELEASE_ID, 'release id')
 
-  const plain = manifest.artifacts.map(artifact => ({
-    name: exportName(artifact.name),
-    path: artifact.abi.path,
-  }))
-  const merged = manifest.callSurfaces.map(surface => ({
-    name: exportName(surface.name),
-    path: surface.abi.path,
-  }))
+  const entry = (name: string, path: string): AbiModuleEntry => ({
+    name: sourceText(exportName(name), IDENTIFIER, 'export name'),
+    path: sourceText(path, ABI_PATH, 'ABI path'),
+  })
+  const plain = manifest.artifacts.map(artifact =>
+    entry(artifact.name, artifact.abi.path),
+  )
+  const merged = manifest.callSurfaces.map(surface =>
+    entry(surface.name, surface.abi.path),
+  )
 
   const files: GeneratedFile[] = []
   const emit = (
@@ -159,11 +183,11 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
     }
     files.push({
       path: join('typed', `${module}.d.ts`),
-      contents: declarationFile(entries, manifest.releaseId, note, releaseDir),
+      contents: declarationFile(entries, releaseId, note, releaseDir),
     })
     files.push({
       path: join('typed', `${module}.js`),
-      contents: runtimeFile(entries, manifest.releaseId, note),
+      contents: runtimeFile(entries, releaseId, note),
     })
   }
 

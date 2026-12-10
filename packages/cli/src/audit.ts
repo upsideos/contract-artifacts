@@ -166,10 +166,20 @@ function auditTypedAbis(entry: ReleaseCatalogEntry): AuditFinding[] {
     return []
   }
 
-  return diffGeneratedAbis(
-    generateTypedAbisForRelease(entry),
-    entry.configRoot,
-  ).map(diff => ({
+  let generated
+  try {
+    generated = generateTypedAbisForRelease(entry)
+  } catch (error) {
+    return [
+      {
+        path: join(releaseDir, 'manifest.json'),
+        ok: false,
+        message: `typed ABI not generated: ${(error as Error).message}`,
+      },
+    ]
+  }
+
+  return diffGeneratedAbis(generated, entry.configRoot).map(diff => ({
     path: diff.path,
     ok: diff.status === 'match',
     message:
