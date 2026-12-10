@@ -76,6 +76,40 @@ function auditPackedRelease(entry: ReleaseCatalogEntry): AuditFinding[] {
       : 'audit claim differs from the config',
   })
 
+  // The recompile reads its contract names from the config, so a manifest
+  // entry that is not in the config has no proof behind it.
+  const manifestNames = manifest.artifacts.map(a => a.name)
+  const cataloged =
+    manifestNames.length === entry.artifacts.length &&
+    new Set(manifestNames).size === manifestNames.length &&
+    manifestNames.every(name => entry.artifacts.includes(name))
+  findings.push({
+    path: manifestPath,
+    ok: cataloged,
+    message: cataloged
+      ? 'manifest artifacts are the catalog contracts'
+      : 'manifest artifacts differ from the catalog contracts',
+  })
+
+  const surfacesCataloged =
+    manifest.callSurfaces.length === entry.callSurfaces.length &&
+    manifest.callSurfaces.every((surface, i) => {
+      const listed = entry.callSurfaces.find(c => c.name === surface.name)
+      return (
+        listed !== undefined &&
+        manifest.callSurfaces.findIndex(s => s.name === surface.name) === i &&
+        sha256Canonical(listed.mergedFrom) ===
+          sha256Canonical(surface.mergedFrom)
+      )
+    })
+  findings.push({
+    path: manifestPath,
+    ok: surfacesCataloged,
+    message: surfacesCataloged
+      ? 'manifest call surfaces are the catalog surfaces'
+      : 'manifest call surfaces differ from the catalog surfaces',
+  })
+
   const bundlePath = join(
     releaseDir,
     manifest.build.kind === 'solc-standard-json'
@@ -166,10 +200,20 @@ function auditTypedAbis(entry: ReleaseCatalogEntry): AuditFinding[] {
     return []
   }
 
-  return diffGeneratedAbis(
-    generateTypedAbisForRelease(entry),
-    entry.configRoot,
-  ).map(diff => ({
+  let files
+  try {
+    files = generateTypedAbisForRelease(entry)
+  } catch (error) {
+    return [
+      {
+        path: join(releaseDir, 'typed'),
+        ok: false,
+        message: `typed ABI cannot be generated: ${(error as Error).message}`,
+      },
+    ]
+  }
+
+  return diffGeneratedAbis(files, entry.configRoot).map(diff => ({
     path: diff.path,
     ok: diff.status === 'match',
     message:

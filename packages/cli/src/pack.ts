@@ -64,7 +64,13 @@ export function writeReleaseFiles(
   // The typed modules read the files above, so they go out with them. A
   // release that shipped one without the other would let a consumer
   // typecheck against an ABI the contract does not have.
-  writeTypedAbiModules(outDir)
+  writeTypedAbiModules(outDir, {
+    artifacts: artifacts.map(a => a.name),
+    callSurfaces: report.manifest.callSurfaces.map(surface => ({
+      name: surface.name,
+      mergedFrom: surface.mergedFrom,
+    })),
+  })
 }
 
 export function writeReleaseIndex(outDir: string, names: string[]): void {
