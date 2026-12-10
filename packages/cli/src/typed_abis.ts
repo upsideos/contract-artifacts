@@ -13,10 +13,11 @@
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { loadJson, resolveReleaseDir } from './artifacts'
+import { mergeAbis, type AbiEntry } from './abi_merge'
+import { loadArtifactFile, loadJson, resolveReleaseDir } from './artifacts'
 import type { ReleaseCatalogEntry } from './config'
 import type { GeneratedFile } from './generate_abis'
-import { parseManifest } from './manifest'
+import { parseManifest, sha256Canonical, type Manifest } from './manifest'
 
 interface AbiModuleEntry {
   /** The exported name, such as `restrictedLockupTokenAbi`. */
@@ -81,16 +82,14 @@ export function literalType(value: unknown, indent = ''): string {
 }
 
 function declarationFile(
-  entries: AbiModuleEntry[],
+  entries: BoundEntry[],
   release: string,
   note: string[],
-  releaseDir: string,
 ): string {
   const body = entries
-    .map(entry => {
-      const abi = loadJson(join(releaseDir, entry.path))
-      return `export declare const ${entry.name}: ${literalType(abi)};`
-    })
+    .map(
+      entry => `export declare const ${entry.name}: ${literalType(entry.abi)};`,
+    )
     .join('\n')
 
   return `${header(release, note)}\n${body}\n`
@@ -127,31 +126,173 @@ const MERGED_NOTE = [
   'rather than the token ABI alone.',
 ]
 
+/** The contracts and call surfaces that the recompile checks. */
+export interface TypedAbiCatalog {
+  artifacts: string[]
+  callSurfaces: Array<{ name: string; mergedFrom: string[] }>
+}
+
+const CONTRACT_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((item, i) => item === b[i])
+}
+
+function sameSet(a: string[], b: string[]): boolean {
+  return sameList([...a].sort(), [...b].sort())
+}
+
+/**
+ * Give each name one export. Two names that give the same export, or the
+ * same file on a case-insensitive disk, would let the later one replace
+ * the earlier one in the module that a client loads.
+ */
+function claimExport(
+  claimed: Map<string, string>,
+  name: string,
+  kind: string,
+): string {
+  if (!CONTRACT_NAME.test(name)) {
+    throw new Error(`${kind} name '${name}' is not a contract name`)
+  }
+  const exported = exportName(name)
+  for (const key of [exported, name.toLowerCase()]) {
+    const other = claimed.get(key)
+    if (other !== undefined) {
+      throw new Error(`${kind} '${name}' collides with '${other}' (${key})`)
+    }
+    claimed.set(key, name)
+  }
+  return exported
+}
+
+function expectPath(actual: string, expected: string, name: string): void {
+  if (actual !== expected) {
+    throw new Error(`${name} must read its ABI from ${expected}, not ${actual}`)
+  }
+}
+
+function expectAbi(
+  releaseDir: string,
+  path: string,
+  expected: unknown,
+  manifestSha256: string,
+): unknown {
+  const abi = loadJson(join(releaseDir, path))
+  const sha256 = sha256Canonical(abi)
+  if (sha256 !== sha256Canonical(expected) || sha256 !== manifestSha256) {
+    throw new Error(`${path} is not the compiled ABI`)
+  }
+  return abi
+}
+
+interface BoundEntry extends AbiModuleEntry {
+  abi: unknown
+}
+
+/**
+ * Tie every export to a compiled contract. The ABI of each export must be
+ * the ABI in `artifacts/<name>.json`, which is the file that the recompile
+ * checks, and each name must be in the catalog when there is one. The
+ * manifest only names the entries. It cannot point an export at a
+ * different file.
+ */
+function bindEntries(
+  releaseDir: string,
+  manifest: Manifest,
+  catalog: TypedAbiCatalog | undefined,
+): { plain: BoundEntry[]; merged: BoundEntry[] } {
+  const artifactNames = manifest.artifacts.map(artifact => artifact.name)
+  const surfaceNames = manifest.callSurfaces.map(surface => surface.name)
+  if (catalog !== undefined) {
+    if (!sameSet(artifactNames, catalog.artifacts)) {
+      throw new Error(
+        `manifest artifacts ${artifactNames.join(', ')} are not the catalog ` +
+          `contracts ${catalog.artifacts.join(', ')}`,
+      )
+    }
+    if (
+      !sameSet(
+        surfaceNames,
+        catalog.callSurfaces.map(surface => surface.name),
+      )
+    ) {
+      throw new Error('manifest call surfaces are not the catalog surfaces')
+    }
+  }
+
+  const compiled = new Map<string, AbiEntry[]>()
+  const plainExports = new Map<string, string>()
+  const plain = manifest.artifacts.map(artifact => {
+    const name = claimExport(plainExports, artifact.name, 'artifact')
+    const path = `abi/${artifact.name}.json`
+    expectPath(artifact.abi.path, path, artifact.name)
+    const source = loadArtifactFile(
+      join(releaseDir, 'artifacts', `${artifact.name}.json`),
+      artifact.name,
+    )
+    const abi = expectAbi(releaseDir, path, source.abi, artifact.abi.sha256)
+    compiled.set(artifact.name, source.abi as AbiEntry[])
+    return { name, path, abi }
+  })
+
+  const mergedExports = new Map<string, string>()
+  const merged = manifest.callSurfaces.map(surface => {
+    const name = claimExport(mergedExports, surface.name, 'call surface')
+    const path = `abi/merged/${surface.name}.json`
+    expectPath(surface.abi.path, path, surface.name)
+    const listed = catalog?.callSurfaces.find(c => c.name === surface.name)
+    if (catalog !== undefined && listed === undefined) {
+      throw new Error(`call surface ${surface.name} is not in the catalog`)
+    }
+    if (
+      listed !== undefined &&
+      !sameList(surface.mergedFrom, listed.mergedFrom)
+    ) {
+      throw new Error(
+        `call surface ${surface.name} merges ${surface.mergedFrom.join(', ')}, ` +
+          `not the catalog parts ${listed.mergedFrom.join(', ')}`,
+      )
+    }
+    const parts = surface.mergedFrom.map(part => {
+      const abi = compiled.get(part)
+      if (abi === undefined) {
+        throw new Error(`call surface ${surface.name} missing part ${part}`)
+      }
+      return abi
+    })
+    const abi = expectAbi(
+      releaseDir,
+      path,
+      mergeAbis(parts),
+      surface.abi.sha256,
+    )
+    return { name, path, abi }
+  })
+
+  return { plain, merged }
+}
+
 /**
  * The modules for a packed release directory, with paths relative to that
- * directory. The manifest names the release and every ABI, so this needs
- * nothing but the directory.
+ * directory. Without a catalog, the compiled artifacts in the directory
+ * are the only contracts that can get an export.
  */
-export function typedAbiModules(releaseDir: string): GeneratedFile[] {
+export function typedAbiModules(
+  releaseDir: string,
+  catalog?: TypedAbiCatalog,
+): GeneratedFile[] {
   const manifestPath = join(releaseDir, 'manifest.json')
   if (!existsSync(manifestPath)) {
     throw new Error(`Missing ${manifestPath}`)
   }
   const manifest = parseManifest(loadJson(manifestPath))
-
-  const plain = manifest.artifacts.map(artifact => ({
-    name: exportName(artifact.name),
-    path: artifact.abi.path,
-  }))
-  const merged = manifest.callSurfaces.map(surface => ({
-    name: exportName(surface.name),
-    path: surface.abi.path,
-  }))
+  const { plain, merged } = bindEntries(releaseDir, manifest, catalog)
 
   const files: GeneratedFile[] = []
   const emit = (
     module: string,
-    entries: AbiModuleEntry[],
+    entries: BoundEntry[],
     note: string[],
   ): void => {
     if (entries.length === 0) {
@@ -159,7 +300,7 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
     }
     files.push({
       path: join('typed', `${module}.d.ts`),
-      contents: declarationFile(entries, manifest.releaseId, note, releaseDir),
+      contents: declarationFile(entries, manifest.releaseId, note),
     })
     files.push({
       path: join('typed', `${module}.js`),
@@ -173,8 +314,11 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
 }
 
 /** Write the modules into a release directory, as packing does. */
-export function writeTypedAbiModules(releaseDir: string): GeneratedFile[] {
-  const files = typedAbiModules(releaseDir)
+export function writeTypedAbiModules(
+  releaseDir: string,
+  catalog?: TypedAbiCatalog,
+): GeneratedFile[] {
+  const files = typedAbiModules(releaseDir, catalog)
   for (const file of files) {
     const dest = join(releaseDir, file.path)
     mkdirSync(dirname(dest), { recursive: true })
@@ -195,7 +339,7 @@ export function generateTypedAbisForRelease(
     throw new Error(`Release ${entry.releaseId} has no packed directory`)
   }
   const prefix = entry.releaseDir
-  return typedAbiModules(releaseDir).map(file => ({
+  return typedAbiModules(releaseDir, entry).map(file => ({
     path: join(prefix, file.path),
     contents: file.contents,
   }))
