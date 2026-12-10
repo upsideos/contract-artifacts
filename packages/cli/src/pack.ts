@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import type { LoadedArtifact } from './artifacts'
 import { canonicalize } from './canonical'
-import { writeTypedAbiModules } from './typed_abis'
+import { IDENTIFIER, sourceText, writeTypedAbiModules } from './typed_abis'
 import type { VerifyReport } from './verify'
 
 export function writeReleaseFiles(
@@ -68,6 +68,9 @@ export function writeReleaseFiles(
 }
 
 export function writeReleaseIndex(outDir: string, names: string[]): void {
+  for (const name of names) {
+    sourceText(name, IDENTIFIER, 'artifact name')
+  }
   const requires = names
     .map(name => `  ${name}: require('./artifacts/${name}.json'),`)
     .join('\n')
