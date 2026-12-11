@@ -17,7 +17,7 @@ import {
 import { basename, dirname, join, relative } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
 import { loadArtifactFile, type LoadedArtifact } from './artifacts'
-import { writeReleaseFiles, writeReleaseIndex } from './pack'
+import { writeReleaseFiles } from './pack'
 import { verifyLoadedRelease } from './verify'
 
 export const FILTERED_SOURCE_PREFIXES = [
@@ -279,7 +279,6 @@ export async function buildRelease(options: BuildOptions): Promise<{
   })
 
   writeReleaseFiles(options.outDir, report, converted, bundle)
-  writeReleaseIndex(options.outDir, entry.artifacts)
   return {
     outDir: options.outDir,
     reproduced: report.proofA.ok && report.proofB.ok,

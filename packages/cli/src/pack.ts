@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import type { LoadedArtifact } from './artifacts'
 import { canonicalize } from './canonical'
-import { writeTypedAbiModules } from './typed_abis'
+import type { GeneratedFile } from './generate_abis'
+import { assertContractName, writeTypedAbiModules } from './typed_abis'
 import type { VerifyReport } from './verify'
 
 export function writeReleaseFiles(
@@ -16,6 +17,9 @@ export function writeReleaseFiles(
   artifacts: LoadedArtifact[],
   bundle: Record<string, unknown>,
 ): void {
+  // The names become file paths and module source, so check them before
+  // anything is written.
+  const index = releaseIndexFiles(artifacts.map(a => a.name))
   mkdirSync(join(outDir, 'abi', 'merged'), { recursive: true })
   mkdirSync(join(outDir, 'artifacts'), { recursive: true })
   writeFileSync(
@@ -65,29 +69,37 @@ export function writeReleaseFiles(
   // release that shipped one without the other would let a consumer
   // typecheck against an ABI the contract does not have.
   writeTypedAbiModules(outDir)
+  for (const file of index) {
+    writeFileSync(join(outDir, file.path), file.contents, 'utf8')
+  }
 }
 
-export function writeReleaseIndex(outDir: string, names: string[]): void {
+/**
+ * The entry module and its declaration, with paths relative to the
+ * release directory. The audit compares the shipped files with these.
+ */
+export function releaseIndexFiles(names: string[]): GeneratedFile[] {
+  names.forEach(assertContractName)
   const requires = names
     .map(name => `  ${name}: require('./artifacts/${name}.json'),`)
     .join('\n')
-  writeFileSync(
-    join(outDir, 'index.js'),
-    `'use strict'
+  const typeFields = names
+    .map(name => `export const ${name}: ContractArtifact`)
+    .join('\n')
+  return [
+    {
+      path: 'index.js',
+      contents: `'use strict'
 const artifacts = {
 ${requires}
 }
 module.exports = Object.assign({ artifacts: artifacts }, artifacts)
 module.exports.default = artifacts
 `,
-    'utf8',
-  )
-  const typeFields = names
-    .map(name => `export const ${name}: ContractArtifact`)
-    .join('\n')
-  writeFileSync(
-    join(outDir, 'index.d.ts'),
-    `export interface ContractArtifact {
+    },
+    {
+      path: 'index.d.ts',
+      contents: `export interface ContractArtifact {
   abi: unknown[]
   bytecode: string
   deployedBytecode?: string | null
@@ -98,6 +110,12 @@ export const artifacts: Record<string, ContractArtifact>
 declare const _default: Record<string, ContractArtifact>
 export default _default
 `,
-    'utf8',
-  )
+    },
+  ]
+}
+
+export function writeReleaseIndex(outDir: string, names: string[]): void {
+  for (const file of releaseIndexFiles(names)) {
+    writeFileSync(join(outDir, file.path), file.contents, 'utf8')
+  }
 }

@@ -96,6 +96,33 @@ function declarationFile(
   return `${header(release, note)}\n${body}\n`
 }
 
+// The entry module and the typed modules are what a consumer runs on
+// import, and each contract name goes into them as source text. Only a
+// plain identifier can go there without a change to what they do.
+const CONTRACT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+export function assertContractName(name: string): void {
+  if (!CONTRACT_NAME.test(name)) {
+    throw new Error(
+      `Contract name ${JSON.stringify(name)} is not an identifier`,
+    )
+  }
+}
+
+// The runtime file holds each name and path as source text, so a value
+// that is not a plain name or a plain relative JSON path could add a
+// statement to the module.
+const JSON_PATH =
+  /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.json$/
+
+function moduleEntry(contract: string, path: string): AbiModuleEntry {
+  assertContractName(contract)
+  if (!JSON_PATH.test(path)) {
+    throw new Error(`ABI path ${JSON.stringify(path)} is not a plain JSON path`)
+  }
+  return { name: exportName(contract), path }
+}
+
 function runtimeFile(
   entries: AbiModuleEntry[],
   release: string,
@@ -139,14 +166,12 @@ export function typedAbiModules(releaseDir: string): GeneratedFile[] {
   }
   const manifest = parseManifest(loadJson(manifestPath))
 
-  const plain = manifest.artifacts.map(artifact => ({
-    name: exportName(artifact.name),
-    path: artifact.abi.path,
-  }))
-  const merged = manifest.callSurfaces.map(surface => ({
-    name: exportName(surface.name),
-    path: surface.abi.path,
-  }))
+  const plain = manifest.artifacts.map(artifact =>
+    moduleEntry(artifact.name, artifact.abi.path),
+  )
+  const merged = manifest.callSurfaces.map(surface =>
+    moduleEntry(surface.name, surface.abi.path),
+  )
 
   const files: GeneratedFile[] = []
   const emit = (
