@@ -17,7 +17,7 @@ import {
 import { generateTypedAbisForRelease } from './typed_abis'
 import { loadJson } from './artifacts'
 import { parseManifest } from './manifest'
-import { writeReleaseFiles, writeReleaseIndex } from './pack'
+import { writeReleaseFiles } from './pack'
 import { loadReleaseArtifacts, loadVerificationBundle } from './artifacts'
 import { verifyOnchain, verifyOnchainFromUrl } from './verify_onchain'
 import { verifyRelease } from './verify'
@@ -188,7 +188,6 @@ export async function run(argv: string[]): Promise<number> {
     }
     const artifacts = loadReleaseArtifacts(entry)
     writeReleaseFiles(outDir, report, artifacts, loadVerificationBundle(entry))
-    writeReleaseIndex(outDir, entry.artifacts)
     console.log(`Wrote release to ${outDir}`)
     return 0
   }
