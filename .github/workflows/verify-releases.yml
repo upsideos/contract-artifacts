@@ -46,16 +46,30 @@ jobs:
       - name: Recompile every release and compare the bytecode
         working-directory: packages/cli
         run: |
-          # The config is the one catalog of releases, so the list comes
-          # from there instead of a second copy in this file.
-          jq -r '.releases | keys[]' ../../contract-artifacts.config.json \
-            > "$RUNNER_TEMP/releases.txt"
+          # npm publishes every directory under releases/, so the list
+          # comes from that tree and not from the catalog keys. Each
+          # directory must have exactly one catalog entry. The CLI also
+          # refuses a catalog that does not match the published tree.
+          failed=0
+          : > "$RUNNER_TEMP/releases.txt"
+          for dir in ../../releases/*/; do
+            [ -d "$dir" ] || continue
+            name="releases/$(basename "$dir")"
+            ids=$(jq -r --arg dir "$name" \
+              '.releases | to_entries[] | select(.value.releaseDir == $dir) | .key' \
+              ../../contract-artifacts.config.json)
+            if [ -z "$ids" ] || [ "$(printf '%s\n' "$ids" | wc -l)" -ne 1 ]; then
+              echo "::error::$name must have exactly one catalog entry"
+              failed=1
+              continue
+            fi
+            printf '%s\n' "$ids" >> "$RUNNER_TEMP/releases.txt"
+          done
           if [ ! -s "$RUNNER_TEMP/releases.txt" ]; then
-            echo "::error::contract-artifacts.config.json lists no releases"
+            echo "::error::releases/ holds no catalog release"
             exit 1
           fi
 
-          failed=0
           while read -r release; do
             echo "::group::$release"
             if npx tsx src/cli.ts verify \

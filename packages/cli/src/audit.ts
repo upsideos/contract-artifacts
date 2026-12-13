@@ -14,6 +14,7 @@ import {
 } from './config'
 import { parseManifest, sha256Canonical } from './manifest'
 import { diffGeneratedAbis, generateAbisForRelease } from './generate_abis'
+import { publishedTreeProblems } from './published'
 import { generateTypedAbisForRelease } from './typed_abis'
 
 export interface AuditFinding {
@@ -186,6 +187,11 @@ export function auditRelease(
   const root = configRoot ?? findConfigRoot()
   const entry = getRelease(releaseId, root)
   const findings = [
+    ...publishedTreeProblems(root).map(message => ({
+      path: 'contract-artifacts.config.json',
+      ok: false,
+      message,
+    })),
     ...auditPackedRelease(entry),
     ...auditConsumerCopies(entry),
     ...auditTypedAbis(entry),
