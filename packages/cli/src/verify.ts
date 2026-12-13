@@ -14,6 +14,7 @@ import {
   type LoadedArtifact,
 } from './artifacts'
 import { findConfigRoot, getRelease, type ReleaseCatalogEntry } from './config'
+import { assertPublishedTreeBound } from './published'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import {
   extractMetadataHash,
@@ -271,6 +272,7 @@ export async function verifyRelease(
   options: VerifyOptions,
 ): Promise<VerifyReport> {
   const configRoot = options.configRoot ?? findConfigRoot()
+  assertPublishedTreeBound(configRoot)
   const entry = getRelease(options.releaseId, configRoot)
   return verifyLoadedRelease({
     entry,
