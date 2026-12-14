@@ -2,11 +2,12 @@
  * Write docs and vendor ABI trees from a packed or flat release.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mergeAbis, type AbiEntry } from './abi_merge'
 import { loadReleaseArtifacts } from './artifacts'
 import { findConfigRoot, getRelease, type ReleaseCatalogEntry } from './config'
+import { writeFileInside } from './safe_write'
 
 export interface GeneratedFile {
   path: string
@@ -62,9 +63,7 @@ export function writeGeneratedAbis(
   configRoot: string,
 ): void {
   for (const file of files) {
-    const dest = join(configRoot, file.path)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, file.contents, 'utf8')
+    writeFileInside(configRoot, file.path, file.contents)
   }
 }
 

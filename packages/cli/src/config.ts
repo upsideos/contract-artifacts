@@ -6,6 +6,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { RELEASE_NAME_PATTERN } from './safe_write'
+
+// Each name becomes a file name below the output directory and an export
+// in the packed index, so a path separator or '..' must not get through.
+const releaseNameSchema = z
+  .string()
+  .regex(
+    RELEASE_NAME_PATTERN,
+    "Use letters, digits, '_' or '$' only, with no path separators",
+  )
 
 export const vendorAbiCopySchema = z.object({
   source: z.string().min(1),
@@ -46,12 +56,12 @@ export const releaseConfigSchema = z.object({
       .optional(),
     completedAt: z.string().optional(),
   }),
-  artifacts: z.array(z.string().min(1)).min(1),
+  artifacts: z.array(releaseNameSchema).min(1),
   callSurfaces: z
     .array(
       z.object({
-        name: z.string().min(1),
-        mergedFrom: z.array(z.string().min(1)).min(1),
+        name: releaseNameSchema,
+        mergedFrom: z.array(releaseNameSchema).min(1),
       }),
     )
     .default([]),

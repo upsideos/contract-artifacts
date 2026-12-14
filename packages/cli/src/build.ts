@@ -6,17 +6,10 @@
  * convert artifacts, and merge call-surface ABIs.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { findConfigRoot, getRelease } from './config'
-import { loadArtifactFile, type LoadedArtifact } from './artifacts'
+import { parseArtifact, type LoadedArtifact } from './artifacts'
 import { writeReleaseFiles, writeReleaseIndex } from './pack'
 import { verifyLoadedRelease } from './verify'
 
@@ -245,13 +238,9 @@ export async function buildRelease(options: BuildOptions): Promise<{
   const configRoot = options.configRoot ?? findConfigRoot()
   const entry = getRelease(options.releaseId, configRoot)
   const bundle = selectVerificationBundle(options.artifactsDir)
-  mkdirSync(options.outDir, { recursive: true })
-  writeFileSync(
-    join(options.outDir, 'verification-source-codes.json'),
-    JSON.stringify(bundle),
-    'utf8',
-  )
 
+  // Nothing goes into the output directory until the proofs pass, so a
+  // failed build leaves the directory as it was.
   const converted: LoadedArtifact[] = []
   for (const name of entry.artifacts) {
     const path = findNamedArtifact(options.artifactsDir, name)
@@ -261,10 +250,13 @@ export async function buildRelease(options: BuildOptions): Promise<{
     const simplified = convertHardhatArtifact(
       JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>,
     )
-    const dest = join(options.outDir, 'artifacts', `${name}.json`)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, JSON.stringify(simplified), 'utf8')
-    converted.push(loadArtifactFile(dest, name))
+    converted.push(
+      parseArtifact(
+        JSON.parse(JSON.stringify(simplified)) as Record<string, unknown>,
+        path,
+        name,
+      ),
+    )
   }
 
   const report = await verifyLoadedRelease({
