@@ -24,7 +24,14 @@ export function loadJson(path: string): unknown {
 }
 
 export function loadArtifactFile(path: string, name: string): LoadedArtifact {
-  const raw = loadJson(path) as Record<string, unknown>
+  return parseArtifact(loadJson(path) as Record<string, unknown>, path, name)
+}
+
+export function parseArtifact(
+  raw: Record<string, unknown>,
+  path: string,
+  name: string,
+): LoadedArtifact {
   if (!Array.isArray(raw.abi) || typeof raw.bytecode !== 'string') {
     throw new Error(`${path} is not a {abi, bytecode} artifact`)
   }
